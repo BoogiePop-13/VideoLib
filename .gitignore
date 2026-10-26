@@ -1,0 +1,34 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+.kotlin/
+**/build/
+*.class
+*.log
+*.hprof
+
+# 本机配置与签名材料
+.env
+.env.*
+key.properties
+keystore.properties
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+
+# 安装包通过 GitHub Releases 提供
+*.apk
+*.aab
+*.apks
+
+# 交接记录保留在本机，不随源码发布
+/HANDOVER.md

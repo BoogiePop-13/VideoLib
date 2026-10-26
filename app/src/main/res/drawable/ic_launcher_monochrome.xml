@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主题图标（单色）：圆角卡片 + 镂空播放三角 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M39.8,37.7 H68.2 A6.5,6.5 0 0 1 74.7,44.2 V63.8 A6.5,6.5 0 0 1 68.2,70.3 H39.8 A6.5,6.5 0 0 1 33.3,63.8 V44.2 A6.5,6.5 0 0 1 39.8,37.7 Z M48.1,48.4 Q47.4,47.9 47.4,48.8 V59.9 Q47.4,60.8 48.2,60.4 L61.6,54.8 Q62.5,54.4 61.6,53.9 Z" />
+</vector>

@@ -1,0 +1,333 @@
+package com.local.videolib.player
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Size
+import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.local.videolib.data.PrefsStore
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** Single player owner, including when the video Activity is stopped or destroyed.
+ * https://developer.android.com/media/media3/session/background-playback
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private lateinit var player: ExoPlayer
+    private lateinit var prefs: PrefsStore
+    private lateinit var sharedPrefs: SharedPreferences
+    private val handler = Handler(Looper.getMainLooper())
+    private var visible = false
+    private var audioOnly = false
+    private var hiddenReason = PlaybackExitReason.HOME
+    private var screenOff = false
+    private val artworkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val artwork = PlaybackArtwork(artworkScope, ::readArtwork, ::publishArtwork)
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOff = true
+                    hiddenReason = PlaybackExitReason.SCREEN_OFF
+                }
+                Intent.ACTION_SCREEN_ON -> screenOff = false
+                else -> return
+            }
+            applyVisibility()
+        }
+    }
+
+    private val progressSaver = object : Runnable {
+        override fun run() {
+            persistPosition()
+            handler.postDelayed(this, 5_000L)
+        }
+    }
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in BACKGROUND_KEYS && (!visible || screenOff)) applyVisibility()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = PrefsStore(this)
+        sharedPrefs = getSharedPreferences("video_prefs", MODE_PRIVATE)
+        sharedPrefs.registerOnSharedPreferenceChangeListener(preferenceListener)
+        player = ExoPlayer.Builder(this)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) persistPosition()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) persistPosition()
+            }
+        })
+        val returnToPlayer = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, PlayerActivity::class.java).setAction(ACTION_RESUME),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(returnToPlayer)
+            .setMediaButtonPreferences(PlaybackNotification.buttons())
+            .setCallback(SessionCallback())
+            .build()
+        ContextCompat.registerReceiver(this, screenReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        handler.post(progressSaver)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnectAsync(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            if (controller.packageName != packageName && !controller.isTrusted && !session.isMediaNotificationController(controller)) {
+                return Futures.immediateFuture(MediaSession.ConnectionResult.reject())
+            }
+            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailablePlayerCommands(PlaybackNotification.commands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS))
+            if (controller.packageName == packageName) {
+                result.setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(SessionCommand(COMMAND_OPEN, Bundle.EMPTY))
+                        .add(SessionCommand(COMMAND_VISIBILITY, Bundle.EMPTY))
+                        .add(SessionCommand(COMMAND_AUDIO, Bundle.EMPTY))
+                        .build(),
+                )
+            }
+            return Futures.immediateFuture(result.build())
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (controller.packageName != packageName) {
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            val result = when (customCommand.customAction) {
+                COMMAND_OPEN -> openVideo(args)
+                COMMAND_VISIBILITY -> updateVisibility(args)
+                COMMAND_AUDIO -> enterAudioMode()
+                else -> SessionError.ERROR_NOT_SUPPORTED
+            }
+            return Futures.immediateFuture(SessionResult(result))
+        }
+    }
+
+    private fun updateVisibility(args: Bundle): Int {
+        val reason = PlaybackExitReason.entries.firstOrNull { it.name == args.getString(ARG_EXIT_REASON) }
+            ?: return SessionError.ERROR_BAD_VALUE
+        visible = args.getBoolean(ARG_VISIBLE)
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        if (visible) {
+            audioOnly = false
+            screenOff = !interactive
+        }
+        hiddenReason = PlaybackPolicy.resolveExitReason(reason, interactive && !screenOff)
+        applyVisibility()
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private fun openVideo(args: Bundle): Int {
+        val uri = args.getString(ARG_URI)?.let(Uri::parse)
+            ?: return SessionError.ERROR_BAD_VALUE
+        if (uri.scheme != "content" || uri.authority != "media") return SessionError.ERROR_BAD_VALUE
+        val id = args.getLong(ARG_ID, -1L)
+        if (id < 0) return SessionError.ERROR_BAD_VALUE
+        persistPosition()
+        visible = true
+        audioOnly = false
+        screenOff = !getSystemService(PowerManager::class.java).isInteractive
+        hiddenReason = PlaybackPolicy.resolveExitReason(PlaybackExitReason.HOME, !screenOff)
+        applyVisibility()
+        val current = player.currentMediaItem
+        if (current?.mediaId != id.toString() || current.localConfiguration?.uri != uri) {
+            val item = MediaItem.Builder()
+                .setMediaId(id.toString())
+                .setUri(uri)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(args.getString(ARG_TITLE, "视频库")).build())
+                .build()
+            val resume = prefs.resumePosition(id).takeIf { it > 3_000L } ?: 0L
+            player.setMediaItem(item, resume)
+            player.setPlaybackSpeed(prefs.lastSpeed)
+            player.prepare()
+        } else if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0L)
+        }
+        player.play()
+        if (player.currentMediaItem?.mediaMetadata?.artworkData == null) artwork.load(uri.toString())
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private suspend fun readArtwork(key: String): ByteArray? = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(key)
+        val bitmap = try {
+            contentResolver.loadThumbnail(uri, Size(500, 500), null)
+        } catch (_: Exception) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(this@PlaybackService, uri)
+                retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 500, 500)
+            } finally {
+                retriever.release()
+            }
+        } ?: return@withContext null
+        currentCoroutineContext().ensureActive()
+        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val cover = if (samsung) {
+            val software = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+            if (software == null) return@withContext null
+            try {
+                val pixels = IntArray(software.width * software.height)
+                // getPixels returns sRGB values; the new opaque bitmap carries no HDR gainmap.
+                software.getPixels(pixels, 0, software.width, 0, 0, software.width, software.height)
+                Bitmap.createBitmap(notificationCoverPixels(pixels), software.width, software.height, Bitmap.Config.ARGB_8888)
+            } finally {
+                if (software !== bitmap) software.recycle()
+            }
+        } else bitmap
+        try {
+            ByteArrayOutputStream().use { output ->
+                val format = if (samsung) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                if (cover.compress(format, 85, output)) output.toByteArray() else null
+            }
+        } finally {
+            if (cover !== bitmap) cover.recycle()
+        }
+    }
+
+    private fun publishArtwork(key: String, data: ByteArray) {
+        val current = player.currentMediaItem ?: return
+        if (current.localConfiguration?.uri.toString() != key) return
+        // Metadata-only replacement preserves playback and feeds both SystemUI and the notification.
+        // https://developer.android.com/media/media3/exoplayer/playlists#modifying_media_items
+        val updated = current.buildUpon().setMediaMetadata(
+            current.mediaMetadata.buildUpon()
+                .setArtworkData(data, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build(),
+        ).build()
+        player.replaceMediaItem(player.currentMediaItemIndex, updated)
+    }
+
+    private fun enterAudioMode(): Int {
+        if (player.currentMediaItem == null) return SessionError.ERROR_INVALID_STATE
+        if (player.currentTracks.groups.isNotEmpty() && !player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)) {
+            return SessionError.ERROR_NOT_SUPPORTED
+        }
+        audioOnly = true
+        applyVisibility()
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private fun applyVisibility() {
+        val videoVisible = visible && !screenOff
+        // Disable video decoding for audio/background playback; re-enable on return.
+        // https://developer.android.com/media/media3/exoplayer/track-selection#disabling_track_types_or_groups
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !PlaybackPolicy.videoEnabled(videoVisible, audioOnly))
+            .build()
+        if (!videoVisible && !PlaybackPolicy.mayContinueHidden(prefs.backgroundPlaybackOptions, hiddenReason, audioOnly)) {
+            player.pause()
+        }
+        persistPosition()
+    }
+
+    private fun persistPosition() {
+        val id = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        val duration = player.duration
+        if (duration <= 0) return
+        if (player.playbackState == Player.STATE_ENDED || player.currentPosition >= duration - 2_000L) {
+            prefs.clearResumePosition(id)
+        } else {
+            prefs.saveResumePosition(id, player.currentPosition)
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        persistPosition()
+        if (!PlaybackPolicy.mayContinueHidden(prefs.backgroundPlaybackOptions, hiddenReason, audioOnly)) {
+            pauseAllPlayersAndStopSelf()
+        } else {
+            super.onTaskRemoved(rootIntent)
+        }
+    }
+
+    override fun onDestroy() {
+        artworkScope.cancel()
+        handler.removeCallbacks(progressSaver)
+        sharedPrefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        unregisterReceiver(screenReceiver)
+        persistPosition()
+        session?.release()
+        session = null
+        player.release()
+        super.onDestroy()
+    }
+
+    companion object {
+        internal const val ACTION_RESUME = "com.local.videolib.player.RESUME"
+        internal const val COMMAND_OPEN = "com.local.videolib.player.OPEN"
+        internal const val COMMAND_VISIBILITY = "com.local.videolib.player.VISIBILITY"
+        internal const val COMMAND_AUDIO = "com.local.videolib.player.AUDIO"
+        internal const val ARG_URI = "uri"
+        internal const val ARG_ID = "id"
+        internal const val ARG_TITLE = "title"
+        internal const val ARG_VISIBLE = "visible"
+        internal const val ARG_EXIT_REASON = "exit_reason"
+        private val BACKGROUND_KEYS = setOf(
+            "background_playback", "background_continue_on_return",
+            "background_continue_on_home", "background_continue_on_screen_off",
+        )
+    }
+}

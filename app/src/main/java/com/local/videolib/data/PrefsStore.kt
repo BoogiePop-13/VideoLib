@@ -1,0 +1,104 @@
+package com.local.videolib.data
+
+import android.content.Context
+import androidx.core.content.edit
+
+class PrefsStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences("video_prefs", Context.MODE_PRIVATE)
+
+    var lastSpeed: Float
+        get() = prefs.getFloat(KEY_SPEED, 1f)
+        set(value) = prefs.edit().putFloat(KEY_SPEED, value).apply()
+
+    var longPressSpeedEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LONG_PRESS_SPEED, true)
+        set(value) = prefs.edit().putBoolean(KEY_LONG_PRESS_SPEED, value).apply()
+
+    fun resumePosition(videoId: Long): Long = prefs.getLong("pos_$videoId", 0L)
+
+    fun saveResumePosition(videoId: Long, positionMs: Long) {
+        if (videoId < 0) return
+        prefs.edit().putLong("pos_$videoId", positionMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun clearResumePosition(videoId: Long) {
+        prefs.edit().remove("pos_$videoId").apply()
+    }
+
+    /** 所有已记录播放进度的视频，用于网格上的"继续播放"进度条 */
+    fun allResumePositions(): Map<Long, Long> =
+        prefs.all.entries
+            .mapNotNull { (key, value) ->
+                if (!key.startsWith("pos_")) return@mapNotNull null
+                val id = key.removePrefix("pos_").toLongOrNull() ?: return@mapNotNull null
+                val pos = (value as? Long) ?: return@mapNotNull null
+                if (pos <= 3_000L) null else id to pos
+            }
+            .toMap()
+
+    /** 清除所有播放进度记录（设置里"重置播放进度"用） */
+    fun clearAllResumePositions() {
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("pos_") }.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    /** 小窗（画中画）播放：返回桌面时自动进入 */
+    var pipEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PIP, true)
+        set(value) = prefs.edit().putBoolean(KEY_PIP, value).apply()
+
+    /** 离开播放页或锁屏后继续播放音频，默认关闭。 */
+    var backgroundPlaybackEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
+        set(value) = prefs.edit { putBoolean(KEY_BACKGROUND_PLAYBACK, value) }
+
+    var backgroundOnReturnEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_RETURN, true)
+        set(value) = prefs.edit { putBoolean(KEY_BACKGROUND_RETURN, value) }
+
+    var backgroundOnHomeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_HOME, true)
+        set(value) = prefs.edit { putBoolean(KEY_BACKGROUND_HOME, value) }
+
+    var backgroundOnScreenOffEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_SCREEN_OFF, true)
+        set(value) = prefs.edit { putBoolean(KEY_BACKGROUND_SCREEN_OFF, value) }
+
+    val backgroundPlaybackOptions: BackgroundPlaybackOptions
+        get() = BackgroundPlaybackOptions(
+            enabled = backgroundPlaybackEnabled,
+            continueOnReturn = backgroundOnReturnEnabled,
+            continueOnHome = backgroundOnHomeEnabled,
+            continueOnScreenOff = backgroundOnScreenOffEnabled,
+        )
+
+    /** 视图模式：0 三列 / 1 两列 / 2 列表 */
+    var viewMode: Int
+        get() = prefs.getInt(KEY_VIEW_MODE, 0)
+        set(value) = prefs.edit().putInt(KEY_VIEW_MODE, value).apply()
+
+    /** 排序方式 */
+    var sortName: String
+        get() = prefs.getString(KEY_SORT, SortOption.DATE_DESC.name) ?: SortOption.DATE_DESC.name
+        set(value) = prefs.edit().putString(KEY_SORT, value).apply()
+
+    /** 是否显示隐藏文件夹 */
+    var showHiddenFolders: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_HIDDEN, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_HIDDEN, value).apply()
+
+    private companion object {
+        const val KEY_SPEED = "last_speed"
+        const val KEY_LONG_PRESS_SPEED = "long_press_speed"
+        const val KEY_VIEW_MODE = "view_mode"
+        const val KEY_PIP = "pip_enabled"
+        const val KEY_BACKGROUND_PLAYBACK = "background_playback"
+        const val KEY_BACKGROUND_RETURN = "background_continue_on_return"
+        const val KEY_BACKGROUND_HOME = "background_continue_on_home"
+        const val KEY_BACKGROUND_SCREEN_OFF = "background_continue_on_screen_off"
+        const val KEY_SORT = "sort_mode"
+        const val KEY_SHOW_HIDDEN = "show_hidden"
+    }
+}
