@@ -2,6 +2,10 @@ package com.local.videolib.ui
 
 import android.app.Application
 import android.net.Uri
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +20,13 @@ import com.local.videolib.data.LibrarySelection
 import com.local.videolib.data.SortOption
 import com.local.videolib.data.VideoItem
 import com.local.videolib.data.VideoRepository
+import com.local.videolib.data.ManagedFolder
+import com.local.videolib.data.ManagedFolderStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 /**
@@ -30,6 +41,54 @@ class LibraryViewModel(
     private val repository = VideoRepository.getInstance(application)
     private val hiddenStore = HiddenFolderStore(application)
     private val prefs = com.local.videolib.data.PrefsStore(application)
+    private val folderStore = ManagedFolderStore(application)
+    private var managedFolders by mutableStateOf<List<ManagedFolder>>(emptyList())
+    private var loadedOnce = false
+    private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    var refreshError by mutableStateOf<String?>(null)
+        private set
+    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { refreshRequests.tryEmit(Unit) }
+    }
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun observeLibrary() {
+        getApplication<Application>().contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver,
+        )
+        viewModelScope.launch {
+            refreshRequests.debounce(300).collectLatest {
+                try {
+                    if (!loadedOnce) loading = true
+                    val records = folderStore.load()
+                    val updated = LibraryLogic.withManagedFolders(repository.loadVideos(), records)
+                    managedFolders = records
+                    videos = updated
+                    currentFolder?.let { previous ->
+                        currentFolder = folders.firstOrNull { it.id == previous.id }
+                    }
+                    selection = selection.intersect(filteredVideos.mapTo(HashSet()) { it.id })
+                    resumePositions = prefs.allResumePositions()
+                    loadedOnce = true
+                    refreshError = null
+                    repository.trimDiskCache()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    refreshError = "无法刷新媒体库，请检查视频访问权限后重试"
+                } finally {
+                    loading = false
+                }
+            }
+        }
+    }
+
+    init { observeLibrary() }
+
+    override fun onCleared() {
+        getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
+        super.onCleared()
+    }
 
     var videos by mutableStateOf<List<VideoItem>>(emptyList())
         private set
@@ -104,7 +163,7 @@ class LibraryViewModel(
     }
 
     val folders: List<FolderItem> by derivedStateOf {
-        LibraryLogic.folders(videos, showHidden, hiddenIds)
+        LibraryLogic.folders(videos, showHidden, hiddenIds, managedFolders)
     }
 
     val filteredFolders: List<FolderItem> by derivedStateOf {
@@ -171,13 +230,7 @@ class LibraryViewModel(
     fun isHidden(folder: FolderItem): Boolean = folder.id in hiddenIds
 
     fun load() {
-        viewModelScope.launch {
-            loading = true
-            videos = repository.loadVideos()
-            loading = false
-            resumePositions = prefs.allResumePositions()
-            repository.trimDiskCache()
-        }
+        refreshRequests.tryEmit(Unit)
     }
 
     fun refreshThumbnailCache() {
@@ -185,14 +238,7 @@ class LibraryViewModel(
     }
 
     fun refreshAfterVideoEditing() {
-        viewModelScope.launch {
-            // Keep the current folder, query, scroll and visible list while re-reading edits/copies.
-            val updated = repository.loadVideos()
-            videos = updated
-            selection = selection.intersect(updated.mapTo(HashSet()) { it.id })
-            resumePositions = prefs.allResumePositions()
-            repository.trimDiskCache()
-        }
+        load()
     }
 
     fun updateSort(option: SortOption) {

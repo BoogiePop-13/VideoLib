@@ -9,12 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -105,8 +102,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -140,6 +135,15 @@ import androidx.compose.ui.res.painterResource
 import com.local.videolib.R
 import com.local.videolib.ui.components.LibraryPillSelectionColor
 import com.local.videolib.ui.components.LibraryPillSurface
+import com.local.videolib.ui.components.EditPillAction
+import com.local.videolib.ui.components.EditPillContent
+import com.local.videolib.ui.components.rememberPillMenuMorphState
+import com.local.videolib.ui.components.capturePillMenuContent
+import com.local.videolib.ui.components.EditPillHeight
+import com.local.videolib.ui.components.EditPillWidth
+import com.local.videolib.ui.components.LibraryBackPill
+import com.local.videolib.ui.components.LibrarySelectionTools
+import com.local.videolib.ui.components.LibraryInputPill
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -148,6 +152,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.app.ActivityOptionsCompat
 import com.local.videolib.data.FolderItem
 import com.local.videolib.data.HiddenFolderStore
 import com.local.videolib.data.LibrarySelection
@@ -194,6 +199,11 @@ fun VideoLibraryScreen() {
     val repository = remember { VideoRepository.getInstance(context.applicationContext) }
 
     val controller: LibraryViewModel = viewModel()
+    val manager: MediaManagementViewModel = viewModel()
+    val hazeState = rememberHazeState()
+    val editMenuMorph = rememberPillMenuMorphState()
+    val managementMenuOpen = manager.dialog is ManagementDialog.VideoMenu || manager.dialog is ManagementDialog.FolderMenu
+    val renaming = manager.dialog is ManagementDialog.RenameVideo || manager.dialog is ManagementDialog.RenameFolder
 
     // 三态权限：完全访问 / 仅选中项（Android 14+）/ 无权限
     fun currentAccess(): Int {
@@ -241,9 +251,6 @@ fun VideoLibraryScreen() {
     val scopedFolderSelection = remember(folderSelection, folderCandidates) {
         folderSelection.intersect(folderCandidates)
     }
-    var renameTarget by remember { mutableStateOf<FolderItem?>(null) }
-    var renameTreeUri by remember { mutableStateOf<Uri?>(null) }
-    var renameText by remember { mutableStateOf("") }
     var pendingAnchorId by remember { mutableStateOf<Long?>(null) }
     val videoGridState = rememberLazyGridState()
     val videoListState = rememberLazyListState()
@@ -254,18 +261,6 @@ fun VideoLibraryScreen() {
 
     val prefsStore = remember { PrefsStore(context.applicationContext) }
     var longPressSpeed by remember { mutableStateOf(prefsStore.longPressSpeedEnabled) }
-
-    val treeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree(),
-    ) { uri -> if (uri != null && renameTarget != null) renameTreeUri = uri }
-
-    val folderDeleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result -> if (result.resultCode == Activity.RESULT_OK) controller.onDeleted() }
-
-    val deleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result -> if (result.resultCode == Activity.RESULT_OK) controller.onDeleted() }
 
     var editorOpening by rememberSaveable { mutableStateOf(false) }
     val videoEditorLauncher = rememberLauncherForActivityResult(
@@ -295,7 +290,11 @@ fun VideoLibraryScreen() {
                 return
             }
             editorOpening = true
-            videoEditorLauncher.launch(intent)
+            // Keep the library in place until Studio draws, then use a short, gentle entrance.
+            // https://developer.android.com/reference/androidx/core/app/ActivityOptionsCompat#makeCustomAnimation(android.content.Context,int,int)
+            videoEditorLauncher.launch(intent, ActivityOptionsCompat.makeCustomAnimation(
+                context, R.anim.editor_enter, R.anim.editor_library_hold,
+            ))
         } catch (_: ActivityNotFoundException) {
             showUnavailable()
         } catch (_: SecurityException) {
@@ -324,8 +323,9 @@ fun VideoLibraryScreen() {
         label = "pillElevation",
     )
 
-    BackHandler(enabled = selecting || folderSelecting || searchActive || folder != null) {
+    BackHandler(enabled = renaming || selecting || folderSelecting || searchActive || folder != null) {
         when {
+            renaming -> manager.dialog = null
             selecting -> {
                 selecting = false
                 controller.clearSelection()
@@ -382,6 +382,8 @@ fun VideoLibraryScreen() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                access = currentAccess()
+                if (access != ACCESS_NONE) controller.load()
                 controller.refreshResumePositions()
                 controller.syncSettingsFromPrefs()
             }
@@ -406,8 +408,8 @@ fun VideoLibraryScreen() {
     val showSearch = searchActive && !selecting && !folderSelecting
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(showSearch) {
-        if (!showSearch) {
+    LaunchedEffect(showSearch, renaming) {
+        if (!showSearch && !renaming) {
             focusManager.clearFocus()
             keyboard?.hide()
         }
@@ -440,7 +442,6 @@ fun VideoLibraryScreen() {
                     val contentModifier = Modifier.fillMaxSize()
 
                     // 悬浮药丸共用页面内容采样；药丸本身放在采样层外
-                    val hazeState = rememberHazeState()
                     // push 转场进度：0 = 视频库，1 = 文件夹页
                     val folderSlide by animateFloatAsState(
                         targetValue = if (folder != null) 1f else 0f,
@@ -486,11 +487,11 @@ fun VideoLibraryScreen() {
                             gridState = videoGridState,
                             listState = videoListState,
                             gridHeader = {
-                                LibraryTitleHeader("视频", "${controller.allVisibleCount} 个视频", null, 0.dp,
+                                LibraryTitleHeader("视频", "${controller.allVisibleCount} 个视频", false, 0.dp,
                                     selectionTitle = videoSelectionTitle.takeIf { folder == null })
                             },
                             listHeader = {
-                                LibraryTitleHeader("视频", "${controller.allVisibleCount} 个视频", null, 16.dp,
+                                LibraryTitleHeader("视频", "${controller.allVisibleCount} 个视频", false, 16.dp,
                                     selectionTitle = videoSelectionTitle.takeIf { folder == null })
                             },
                             modifier = contentModifier,
@@ -516,7 +517,7 @@ fun VideoLibraryScreen() {
                                 hiddenIds = controller.hiddenIds,
                                 state = folderGridState,
                                 header = {
-                                    LibraryTitleHeader("文件夹", "${controller.filteredFolders.size} 个文件夹", null, 0.dp,
+                                    LibraryTitleHeader("文件夹", "${controller.filteredFolders.size} 个文件夹", false, 0.dp,
                                         selectionTitle = folderSelectionTitle)
                                 },
                                 modifier = contentModifier,
@@ -533,7 +534,7 @@ fun VideoLibraryScreen() {
                                 selectedIds = scopedFolderSelection,
                                 state = folderListState,
                                 header = {
-                                    LibraryTitleHeader("文件夹", "${controller.filteredFolders.size} 个文件夹", null, 16.dp,
+                                    LibraryTitleHeader("文件夹", "${controller.filteredFolders.size} 个文件夹", false, 16.dp,
                                         selectionTitle = folderSelectionTitle)
                                 },
                                 hiddenIds = controller.hiddenIds,
@@ -561,6 +562,8 @@ fun VideoLibraryScreen() {
                                 folder = null,
                                 tab = tab,
                                 controller = controller,
+                                onCreateFolder = { manager.dialog = ManagementDialog.CreateFolder },
+                                onOpenTrash = { TrashActivity.start(context) },
                                 viewMode = viewMode,
                                 onCycleView = { controller.cycleViewMode() },
                                 searchActive = searchActive,
@@ -615,7 +618,7 @@ fun VideoLibraryScreen() {
                                         LibraryTitleHeader(
                                             title = slidingFolder?.name ?: "",
                                             subtitle = "${if (folder != null) controller.totalVisibleCount else folderItemsSnapshot.size} 个视频",
-                                            onBack = if (selecting) null else controller::closeFolder,
+                                            reserveBackSpace = !selecting,
                                             horizontalPadding = 0.dp,
                                             selectionTitle = videoSelectionTitle,
                                         )
@@ -624,7 +627,7 @@ fun VideoLibraryScreen() {
                                         LibraryTitleHeader(
                                             title = slidingFolder?.name ?: "",
                                             subtitle = "${if (folder != null) controller.totalVisibleCount else folderItemsSnapshot.size} 个视频",
-                                            onBack = if (selecting) null else controller::closeFolder,
+                                            reserveBackSpace = !selecting,
                                             horizontalPadding = 16.dp,
                                             selectionTitle = videoSelectionTitle,
                                         )
@@ -633,6 +636,17 @@ fun VideoLibraryScreen() {
                                     onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
                                     onLongPress = { item -> selecting = true; controller.toggle(item) },
                                 )
+                            }
+                            // 返回按钮与右侧药丸同处采样层外，随文件夹转场并在滚动时悬浮。
+                            if (!selecting) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                                        .padding(top = 12.dp, start = 16.dp),
+                                ) {
+                                    LibraryBackPill(hazeState, elevation.dp, controller::closeFolder)
+                                }
                             }
                             // 文件夹页自己的顶部药丸：随页面一起滑入
                         Box(
@@ -646,6 +660,8 @@ fun VideoLibraryScreen() {
                                 folder = slidingFolder,
                                 tab = tab,
                                 controller = controller,
+                                onCreateFolder = { manager.dialog = ManagementDialog.CreateFolder },
+                                onOpenTrash = { TrashActivity.start(context) },
                                 viewMode = viewMode,
                                 onCycleView = { controller.cycleViewMode() },
                                 searchActive = searchActive,
@@ -679,16 +695,21 @@ fun VideoLibraryScreen() {
 
 
                     // 毛玻璃背景保持在内容动画之外，避免旧、新采样层交叉淡入时闪白。
-                    // imePadding 直接使用系统逐帧的 IME Insets，与键盘共用位移进度。
-                    BoxWithConstraints(
+                    // Only inline inputs follow IME insets; a dialog owns its own keyboard avoidance.
+                    if (renaming) Box(Modifier.fillMaxSize().clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { manager.dialog = null })
+                    if (manager.dialog !is ManagementDialog.VideoDetails) BoxWithConstraints(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .imePadding()
+                            .then(if (showSearch || renaming) Modifier.imePadding() else Modifier)
                             .navigationBarsPadding()
                             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                     ) {
                         val pillMode = when {
+                            renaming -> "rename"
                             folderSelecting -> "folder"
                             selecting -> "selection"
                             showSearch -> "search"
@@ -697,8 +718,8 @@ fun VideoLibraryScreen() {
                         }
                         val pillWidth by animateDpAsState(
                             targetValue = when (pillMode) {
-                                "folder" -> if (scopedFolderSelection.size == 1) 320.dp else 240.dp
-                                "search" -> maxWidth
+                                "folder", "selection" -> EditPillWidth
+                                "search", "rename" -> maxWidth
                                 else -> 232.dp
                             },
                             animationSpec = tween(240),
@@ -709,11 +730,16 @@ fun VideoLibraryScreen() {
                             animationSpec = tween(if (pillMode == "none") 140 else 200),
                             label = "bottomPillOpacity",
                         )
+                        val pillHeight by animateDpAsState(
+                            targetValue = if (pillMode == "folder" || pillMode == "selection") EditPillHeight else 56.dp,
+                            animationSpec = tween(240), label = "bottomPillHeight",
+                        )
                         LibraryPillSurface(
                             hazeState = hazeState,
-                            shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier.align(Alignment.Center).width(pillWidth).height(56.dp),
+                            shape = RoundedCornerShape(pillHeight / 2),
+                            modifier = Modifier.align(Alignment.Center).width(pillWidth).height(pillHeight),
                             opacity = pillOpacity,
+                            morphState = editMenuMorph, morphExpanded = managementMenuOpen, captureMorphContent = false,
                         ) { }
                         AnimatedContent(
                             targetState = pillMode,
@@ -724,11 +750,14 @@ fun VideoLibraryScreen() {
                             },
                             label = "bottomPill",
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxWidth().height(84.dp),
+                            modifier = Modifier.fillMaxWidth().height(84.dp).graphicsLayer {
+                                alpha = if (editMenuMorph.overlayReady && (managementMenuOpen || editMenuMorph.popupVisible)) 0f else 1f
+                            },
                         ) { mode ->
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 when (mode) {
                                     "none" -> Unit
+                                    "rename" -> RenamePill(manager, active = renaming)
                                     "search" -> SearchBar(
                                         query = controller.query,
                                         onQueryChange = controller::updateQuery,
@@ -740,9 +769,10 @@ fun VideoLibraryScreen() {
                                             selectedFolders.all { controller.isHidden(it) }
                                         val entries = buildList {
                                             add(
-                                                PillEntry(
-                                                    if (allHidden) "取消隐藏" else "隐藏",
+                                                EditPillAction(
+                                                    if (allHidden) "显示" else "隐藏",
                                                     R.drawable.ic_lucide_eye_off,
+                                                    enabled = selectedFolders.isNotEmpty(),
                                                 ) {
                                                     if (allHidden) {
                                                         selectedFolders.forEach { controller.unhideFolder(it) }
@@ -753,63 +783,44 @@ fun VideoLibraryScreen() {
                                                     folderSelection = emptySet()
                                                 },
                                             )
-                                            if (selectedFolders.size == 1) {
-                                                val one = selectedFolders.first()
-                                                add(
-                                                    PillEntry("重命名", R.drawable.ic_lucide_pencil) {
-                                                        renameTarget = one
-                                                        renameText = one.name
-                                                        folderSelecting = false
-                                                        folderSelection = emptySet()
-                                                        treeLauncher.launch(null)
-                                                    },
-                                                )
-                                            }
                                             add(
-                                                PillEntry("删除", R.drawable.ic_lucide_trash) {
-                                                    val uris = selectedFolders.flatMap { controller.urisInFolder(it.id) }
-                                                    folderSelecting = false
-                                                    folderSelection = emptySet()
-                                                    if (uris.isNotEmpty()) {
-                                                        val pending = MediaStore.createDeleteRequest(
-                                                            context.contentResolver,
-                                                            uris,
-                                                        )
-                                                        folderDeleteLauncher.launch(
-                                                            IntentSenderRequest.Builder(pending.intentSender).build(),
-                                                        )
+                                                EditPillAction("重命名", R.drawable.ic_lucide_pencil, enabled = selectedFolders.size == 1) {
+                                                    selectedFolders.singleOrNull()?.let { one ->
+                                                        manager.dialog = ManagementDialog.RenameFolder(one, controller.videos.filter { it.bucketId == one.id })
                                                     }
                                                 },
                                             )
+                                            add(
+                                                EditPillAction("删除", R.drawable.ic_lucide_trash, enabled = selectedFolders.isNotEmpty()) {
+                                                    manager.dialog = ManagementDialog.RemoveFolders(selectedFolders, controller.videos.filter { it.bucketId in scopedFolderSelection })
+                                                },
+                                            )
+                                            add(EditPillAction("更多", R.drawable.ic_lucide_more, enabled = selectedFolders.isNotEmpty()) {
+                                                manager.dialog = ManagementDialog.FolderMenu(selectedFolders, controller.videos.filter { it.bucketId in scopedFolderSelection })
+                                            })
                                         }
-                                        PillEntries(
-                                            entries = entries,
-                                            width = if (entries.size == 3) 320.dp else 240.dp,
-                                        )
+                                        EditPillContent(actions = entries,
+                                            modifier = if (mode == pillMode) Modifier.capturePillMenuContent(editMenuMorph) else Modifier,
+                                        ) { MediaManagementMenu(manager, hazeState, editMenuMorph, active = mode == pillMode) }
                                     }
 
-                                    "selection" -> PillEntries(
-                                        entries = listOf(
-                                            PillEntry("分享", R.drawable.ic_lucide_share) {
+                                    "selection" -> EditPillContent(
+                                        modifier = if (mode == pillMode) Modifier.capturePillMenuContent(editMenuMorph) else Modifier,
+                                        actions = listOf(
+                                            EditPillAction("分享", R.drawable.ic_lucide_share, enabled = selection.isNotEmpty()) {
                                                 shareVideos(context, controller.selectedUris())
                                             },
-                                            PillEntry("编辑", R.drawable.ic_lucide_pencil, enabled = editTarget != null && !editorOpening) {
+                                            EditPillAction("编辑", R.drawable.ic_lucide_pencil, enabled = editTarget != null && !editorOpening, loading = editorOpening) {
                                                 editSelectedVideo()
                                             },
-                                            PillEntry("删除", R.drawable.ic_lucide_trash) {
-                                                val uris = controller.selectedUris()
-                                                if (uris.isNotEmpty()) {
-                                                    val pending = MediaStore.createDeleteRequest(
-                                                        context.contentResolver,
-                                                        uris,
-                                                    )
-                                                    deleteLauncher.launch(
-                                                        IntentSenderRequest.Builder(pending.intentSender).build(),
-                                                    )
-                                                }
+                                            EditPillAction("删除", R.drawable.ic_lucide_trash, enabled = selection.isNotEmpty()) {
+                                                manager.request(SystemMediaAction.TRASH, controller.filteredVideos.filter { it.id in selection })
+                                            },
+                                            EditPillAction("更多", R.drawable.ic_lucide_more, enabled = selection.isNotEmpty()) {
+                                                manager.dialog = ManagementDialog.VideoMenu(controller.filteredVideos.filter { it.id in selection })
                                             },
                                         ),
-                                    )
+                                    ) { MediaManagementMenu(manager, hazeState, editMenuMorph, active = mode == pillMode) }
 
                                     else -> {
                                         if (folder == null) {
@@ -855,54 +866,16 @@ fun VideoLibraryScreen() {
         }
     }
 
-    val renameUri = renameTreeUri
-    if (renameUri != null && renameTarget != null) {
-        AlertDialog(
-            onDismissRequest = {
-                renameTreeUri = null
-                renameTarget = null
-            },
-            title = { Text("重命名文件夹") },
-            text = {
-                Column {
-                    Text(
-                        "将在你选中的目录上执行改名；改完后媒体库可能需要重新扫描才会更新名称。",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        singleLine = true,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    renameFolder(context, renameUri, renameText.trim())
-                    renameTreeUri = null
-                    renameTarget = null
-                    controller.load()
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    renameTreeUri = null
-                    renameTarget = null
-                }) { Text("取消") }
-            },
-        )
-    }
+    MediaManagementDialogs(manager, hazeState, controller.folders, controller.currentFolder, controller.refreshError, controller::refreshAfterVideoEditing)
 }
 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LibraryTitleHeader(
+internal fun LibraryTitleHeader(
     title: String,
     subtitle: String,
-    onBack: (() -> Unit)?,
+    reserveBackSpace: Boolean,
     horizontalPadding: Dp = 16.dp,
     selectionTitle: String? = null,
 ) {
@@ -913,16 +886,9 @@ private fun LibraryTitleHeader(
             .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_lucide_back),
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
+        if (reserveBackSpace) {
+            // 圆形按钮在悬浮层绘制；只保留水平空间，不改变两行标题的测量高度。
+            Spacer(Modifier.width(TopPillHeight + 8.dp))
         }
         // 始终用普通标题和副标题占位，避免字体差异或编辑态切换让下方视频跳动。
         // 隐藏的占位内容不进入无障碍树；选中标题仍与右侧药丸对齐。
@@ -972,6 +938,8 @@ private fun HeaderContent(
     folder: FolderItem?,
     tab: Int,
     controller: LibraryViewModel,
+    onCreateFolder: () -> Unit,
+    onOpenTrash: () -> Unit,
     viewMode: Int,
     onCycleView: () -> Unit,
     searchActive: Boolean,
@@ -984,6 +952,7 @@ private fun HeaderContent(
     hazeState: HazeState,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val menuMorph = rememberPillMenuMorphState()
 
     val inSelection = selecting || folderSelecting
     val allSelected = if (folderSelecting) {
@@ -998,6 +967,7 @@ private fun HeaderContent(
         modifier = Modifier.width(TopPillWidth).height(TopPillHeight),
         shape = TopPillShape,
         shadowElevation = elevation.dp,
+        morphState = menuMorph, morphExpanded = menuOpen,
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
@@ -1009,27 +979,10 @@ private fun HeaderContent(
             },
         ) {
             if (inSelection) {
-                Text(
-                    "全部",
-                    fontSize = 12.sp,
-                    color = Color.Black,
+                LibrarySelectionTools(
+                    allSelected, if (folderSelecting) onSelectAllFolders else onSelectAll,
+                    if (folderSelecting) onExitFolderSelection else onExitSelection,
                 )
-                SelectionCircle(
-                    selected = allSelected,
-                    subtle = true,
-                    onClick = if (folderSelecting) onSelectAllFolders else onSelectAll,
-                )
-                IconButton(
-                    onClick = if (folderSelecting) onExitFolderSelection else onExitSelection,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_lucide_close),
-                        contentDescription = "取消",
-                        tint = Color.Black,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
             } else {
                 IconButton(onClick = onCycleView, modifier = Modifier.size(36.dp)) {
                     Icon(
@@ -1062,6 +1015,7 @@ private fun HeaderContent(
                         expanded = menuOpen,
                         onDismissRequest = { menuOpen = false },
                         hazeState = hazeState,
+                        morphState = menuMorph,
                     ) {
                         SortOption.entries.forEach { option ->
                             LibraryDropdownMenuItem(
@@ -1102,6 +1056,16 @@ private fun HeaderContent(
                                 controller.toggleShowHidden()
                                 menuOpen = false
                             },
+                        )
+                        LibraryDropdownMenuItem(
+                            pillStyle = true,
+                            text = "新建文件夹",
+                            onClick = { menuOpen = false; onCreateFolder() },
+                        )
+                        LibraryDropdownMenuItem(
+                            pillStyle = true,
+                            text = "回收站",
+                            onClick = { menuOpen = false; onOpenTrash() },
                         )
                         LibraryDropdownMenuItem(
                             pillStyle = true,
@@ -1187,6 +1151,8 @@ private fun PillEntries(
                             }
                             Text(
                                 text = entry.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 fontSize = 15.sp,
                                 color = Color.Black.copy(alpha = if (entry.enabled) 1f else 0.3f),
                                 fontWeight = if (entry.active) FontWeight.SemiBold else FontWeight.Normal,
@@ -1199,7 +1165,7 @@ private fun PillEntries(
     }
 }
 @Composable
-private fun SelectionCircle(
+internal fun SelectionCircle(
     selected: Boolean,
     modifier: Modifier = Modifier,
     subtle: Boolean = false,
@@ -1237,18 +1203,7 @@ private fun SearchBar(
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(active) {
-        if (active) {
-            focusRequester.requestFocus()
-            keyboard?.show()
-        }
-    }
-    Row(
-        modifier = modifier.fillMaxWidth().height(56.dp).padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    LibraryInputPill(active = active, modifier = modifier, input = { inputModifier ->
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
@@ -1268,9 +1223,9 @@ private fun SearchBar(
                 }
                 inner()
             },
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            modifier = inputModifier,
         )
-    }
+    })
 }
 
 @Composable
@@ -1499,8 +1454,8 @@ private fun FolderCard(
     onLongPress: () -> Unit,
 ) {
     val coverSize = gridThumbPx(columns)
-    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover.id, coverSize) {
-        value = repository.thumbnail(folder.cover, sizePx = coverSize)
+    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover, coverSize) {
+        value = folder.cover?.let { repository.thumbnail(it, sizePx = coverSize) }
     }
 
     Column(
@@ -1516,6 +1471,11 @@ private fun FolderCard(
                 .clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
+            if (folder.cover == null) Icon(
+                painter = painterResource(R.drawable.ic_lucide_folder), contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(40.dp).align(Alignment.Center),
+            )
             thumb?.let {
                 Image(
                     bitmap = it.asImageBitmap(),
@@ -1552,8 +1512,10 @@ private fun FolderCard(
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
         Text(
-            text = folder.count.toString(),
+            text = "${folder.count} · ${folder.relativePath.trimEnd('/')}",
             fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
         )
@@ -1608,8 +1570,8 @@ private fun FolderRow(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover.id) {
-        value = repository.thumbnail(folder.cover, sizePx = 300)
+    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover) {
+        value = folder.cover?.let { repository.thumbnail(it, sizePx = 300) }
     }
 
     Row(
@@ -1625,6 +1587,11 @@ private fun FolderRow(
                 .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
+            if (folder.cover == null) Icon(
+                painter = painterResource(R.drawable.ic_lucide_folder), contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp).align(Alignment.Center),
+            )
             thumb?.let {
                 Image(
                     bitmap = it.asImageBitmap(),
@@ -1648,8 +1615,10 @@ private fun FolderRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (hidden) "已隐藏 · ${folder.count}" else folder.count.toString(),
+                text = (if (hidden) "已隐藏 · " else "") + "${folder.count} · ${folder.relativePath.trimEnd('/')}",
                 fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = if (hidden) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -1678,15 +1647,6 @@ private fun MessageBlock(
                 Text(action)
             }
         }
-    }
-}
-
-private fun renameFolder(context: Context, treeUri: Uri, newName: String) {
-    if (newName.isEmpty()) return
-    runCatching {
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
-        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-        DocumentsContract.renameDocument(context.contentResolver, docUri, newName)
     }
 }
 

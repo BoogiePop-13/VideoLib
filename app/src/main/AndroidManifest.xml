@@ -39,6 +39,12 @@
         </activity>
 
         <activity
+            android:name=".ui.TrashActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.VideoLib" />
+
+        <activity
             android:name=".ui.settings.SettingsActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="false"
@@ -62,6 +68,17 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <activity
+            android:name=".player.ExternalVideoActivity"
+            android:exported="true"
+            android:theme="@style/Theme.VideoLib.Player">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".player.PlayerActivity"

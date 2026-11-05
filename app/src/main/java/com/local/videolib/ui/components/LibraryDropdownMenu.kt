@@ -2,15 +2,28 @@ package com.local.videolib.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -18,9 +31,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
@@ -36,8 +56,14 @@ internal fun LibraryDropdownMenu(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     border: BorderStroke? = null,
     shadowElevation: Dp = 10.dp,
+    aboveAnchor: Boolean = false,
+    morphState: PillMenuMorphState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (morphState != null && hazeState != null) {
+        PillMenuMorphPopup(morphState, expanded, onDismissRequest, hazeState, aboveAnchor, shadowElevation, content)
+        return
+    }
     val shape = RoundedCornerShape(MenuCornerRadius)
     val background = if (hazeState != null) {
         // Material3 的 modifier 包含完整菜单内容；前景绘制在 Haze 模糊之后。
@@ -48,7 +74,46 @@ internal fun LibraryDropdownMenu(
     } else {
         Modifier
     }
-    DropdownMenu(
+    if (aboveAnchor) {
+        val expandedState = remember { MutableTransitionState(false) }
+        expandedState.targetState = expanded
+        if (expandedState.currentState || expandedState.targetState) {
+            val density = LocalDensity.current
+            val positionProvider = remember(density) {
+                with(density) { AbovePillMenuPositionProvider(12.dp.roundToPx(), 8.dp.roundToPx()) }
+            }
+            @Suppress("DEPRECATION")
+            val transition = updateTransition(expandedState, label = "EditMenu")
+            val scale by transition.animateFloat(transitionSpec = { tween(180) }, label = "scale") { if (it) 1f else 0.8f }
+            val alpha by transition.animateFloat(transitionSpec = { tween(120) }, label = "alpha") { if (it) 1f else 0f }
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = onDismissRequest,
+                properties = PopupProperties(focusable = true),
+            ) {
+                Surface(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        this.alpha = alpha
+                        transformOrigin = TransformOrigin(if (rtl) 0f else 1f, 1f)
+                    },
+                    shape = shape,
+                    color = if (hazeState != null) Color.Transparent else containerColor,
+                    tonalElevation = 0.dp,
+                    shadowElevation = shadowElevation,
+                    border = border,
+                ) {
+                    Column(
+                        modifier = background.padding(vertical = MenuContentInset)
+                            .width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
+                        content = content,
+                    )
+                }
+            }
+        }
+    } else DropdownMenu(
         modifier = background,
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -67,10 +132,14 @@ internal fun LibraryDropdownMenuItem(
     text: String,
     selected: Boolean = false,
     pillStyle: Boolean = false,
+    enabled: Boolean = true,
     contentColor: Color = Color.Unspecified,
     onClick: () -> Unit,
 ) {
+    val actionDispatcher = LocalPillMenuAction.current
+    val inputEnabled = LocalPillMenuInputEnabled.current
     DropdownMenuItem(
+        enabled = enabled && inputEnabled,
         modifier = Modifier.height(44.dp).then(
             if (pillStyle && selected) {
                 Modifier.drawBehind {
@@ -94,12 +163,12 @@ internal fun LibraryDropdownMenuItem(
                 text = text,
                 color = when {
                     contentColor != Color.Unspecified -> contentColor
-                    pillStyle -> Color.Black
+                    pillStyle -> Color.Black.copy(alpha = if (enabled) 1f else 0.3f)
                     selected -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.onSurface
                 },
             )
         },
-        onClick = onClick,
+        onClick = { if (actionDispatcher != null) actionDispatcher(onClick) else onClick() },
     )
 }

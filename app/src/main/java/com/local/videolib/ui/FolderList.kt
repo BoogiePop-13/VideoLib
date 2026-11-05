@@ -61,8 +61,8 @@ private fun FolderRow(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover.id) {
-        value = repository.thumbnail(folder.cover, sizePx = 240)
+    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover) {
+        value = folder.cover?.let { repository.thumbnail(it, sizePx = 240) }
     }
 
     Row(

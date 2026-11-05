@@ -1,0 +1,39 @@
+package com.local.videolib.ui
+
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import com.local.videolib.ui.components.AbovePillMenuPositionProvider
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AbovePillMenuPositionProviderTest {
+    private val provider = AbovePillMenuPositionProvider(gap = 45, margin = 30)
+
+    @Test fun `phone menu leaves 12dp above the entire pill`() {
+        val anchor = IntRect(83, 2728, 1358, 2998)
+        val popup = IntSize(420, 555)
+        val position = provider.calculatePosition(anchor, IntSize(1440, 3120), LayoutDirection.Ltr, popup)
+        assertEquals(45, anchor.top - (position.y + popup.height))
+        assertEquals(anchor.right, position.x + popup.width)
+    }
+
+    @Test fun `narrow screen keeps menu inside horizontal margins`() {
+        val position = AbovePillMenuPositionProvider(gap = 12, margin = 8)
+            .calculatePosition(IntRect(0, 600, 320, 672), IntSize(320, 720), LayoutDirection.Ltr, IntSize(280, 148))
+        assertEquals(32, position.x)
+        assertEquals(440, position.y)
+    }
+
+    @Test fun `rtl aligns to the start edge of the pill`() {
+        val position = provider.calculatePosition(IntRect(83, 2728, 1358, 2998), IntSize(1440, 3120), LayoutDirection.Rtl, IntSize(420, 390))
+        assertEquals(83, position.x)
+        assertEquals(2293, position.y)
+    }
+
+    @Test fun `top and left edges stay within the window`() {
+        val position = provider.calculatePosition(IntRect(-10, 100, 110, 172), IntSize(320, 720), LayoutDirection.Ltr, IntSize(200, 148))
+        assertEquals(30, position.x)
+        assertEquals(30, position.y)
+    }
+}

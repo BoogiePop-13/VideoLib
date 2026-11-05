@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
@@ -33,11 +37,19 @@ internal fun LibraryPillSurface(
     modifier: Modifier = Modifier,
     shadowElevation: Dp = 10.dp,
     opacity: Float = 1f,
+    morphState: PillMenuMorphState? = null,
+    morphExpanded: Boolean = false,
+    captureMorphContent: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (morphState != null) SideEffect {
+        morphState.sourceElevation = shadowElevation
+        morphState.sourceOpacity = opacity
+    }
     // 阴影用颜色 alpha 同步淡出；降低 elevation 会留下突然变深的贴地阴影。
     Surface(
-        modifier = modifier.shadow(
+        modifier = (if (morphState != null) modifier.onGloballyPositioned { morphState.sourceBounds = it.boundsInWindow() }
+            .graphicsLayer { alpha = if (morphState.overlayReady && (morphExpanded || morphState.popupVisible)) 0f else 1f } else modifier).shadow(
             elevation = shadowElevation,
             shape = shape,
             clip = false,
@@ -64,7 +76,9 @@ internal fun LibraryPillSurface(
                     .matchParentSize()
                     .background(LibraryPillBackgroundColor.copy(alpha = LibraryPillBackgroundColor.alpha * opacity)),
             )
-            content()
+            if (morphState != null && captureMorphContent) {
+                Box(Modifier.matchParentSize().capturePillMenuContent(morphState), content = content)
+            } else content()
         }
     }
 }

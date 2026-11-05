@@ -43,6 +43,7 @@ object LibraryLogic {
         videos: List<VideoItem>,
         showHidden: Boolean,
         hiddenIds: Set<Long>,
+        managed: List<ManagedFolder> = emptyList(),
     ): List<FolderItem> = videos
         .filter { showHidden || it.bucketId !in hiddenIds }
         .groupBy { it.bucketId }
@@ -55,7 +56,20 @@ object LibraryLogic {
                 cover = cover,
             )
         }
+        .let { populated ->
+            populated + managed.filter { record -> populated.none { it.id == record.id } }
+                .filter { showHidden || it.id !in hiddenIds }
+                .map { FolderItem(it.id, it.name, 0, null, it.relativePath, it.volumeName) }
+        }
         .sortedBy { it.name.lowercase() }
+
+    fun withManagedFolders(videos: List<VideoItem>, managed: List<ManagedFolder>): List<VideoItem> {
+        val records = managed.associateBy { it.volumeName to it.relativePath.lowercase(java.util.Locale.ROOT) }
+        return videos.map { video ->
+            val record = records[video.volumeName to video.relativePath.lowercase(java.util.Locale.ROOT)]
+            if (record == null) video else video.copy(bucketId = record.id, bucketName = record.name)
+        }
+    }
 
     fun foldersMatching(folders: List<FolderItem>, query: String): List<FolderItem> =
         folders.filter { matchesQuery(it.name, query) }

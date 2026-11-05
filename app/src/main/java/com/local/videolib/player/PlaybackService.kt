@@ -20,6 +20,9 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Format
+import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -49,6 +52,9 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var prefs: PrefsStore
     private lateinit var sharedPrefs: SharedPreferences
+    private val subtitleTiming = SubtitleTiming()
+    private var pendingExternalSubtitleId: String? = null
+    private var pendingAudioFormat: Format? = null
     private val handler = Handler(Looper.getMainLooper())
     private var visible = false
     private var audioOnly = false
@@ -86,7 +92,7 @@ class PlaybackService : MediaSessionService() {
         prefs = PrefsStore(this)
         sharedPrefs = getSharedPreferences("video_prefs", MODE_PRIVATE)
         sharedPrefs.registerOnSharedPreferenceChangeListener(preferenceListener)
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this, SubtitleRenderersFactory(this, subtitleTiming))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -95,7 +101,20 @@ class PlaybackService : MediaSessionService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                updateSubtitleDuration()
                 if (playbackState == Player.STATE_ENDED) persistPosition()
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) { updateSubtitleDuration() }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val desiredId = pendingExternalSubtitleId ?: return
+                val key = player.currentMediaItem?.mediaId.orEmpty()
+                val parameters = importedSubtitleSelection(player.trackSelectionParameters, tracks, desiredId,
+                    pendingAudioFormat, PlaybackMemoryStore(this@PlaybackService).subtitlesDisabled(key)) ?: return
+                pendingExternalSubtitleId = null
+                pendingAudioFormat = null
+                player.trackSelectionParameters = parameters
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -121,6 +140,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_HOLD_URI) return START_NOT_STICKY
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     private inner class SessionCallback : MediaSession.Callback {
         override fun onConnectAsync(
             session: MediaSession,
@@ -137,6 +161,8 @@ class PlaybackService : MediaSessionService() {
                         .add(SessionCommand(COMMAND_OPEN, Bundle.EMPTY))
                         .add(SessionCommand(COMMAND_VISIBILITY, Bundle.EMPTY))
                         .add(SessionCommand(COMMAND_AUDIO, Bundle.EMPTY))
+                        .add(SessionCommand(COMMAND_ATTACH_SUBTITLE, Bundle.EMPTY))
+                        .add(SessionCommand(COMMAND_SUBTITLE_DELAY, Bundle.EMPTY))
                         .build(),
                 )
             }
@@ -156,6 +182,8 @@ class PlaybackService : MediaSessionService() {
                 COMMAND_OPEN -> openVideo(args)
                 COMMAND_VISIBILITY -> updateVisibility(args)
                 COMMAND_AUDIO -> enterAudioMode()
+                COMMAND_ATTACH_SUBTITLE -> attachSubtitle(args)
+                COMMAND_SUBTITLE_DELAY -> setSubtitleDelay(args)
                 else -> SessionError.ERROR_NOT_SUPPORTED
             }
             return Futures.immediateFuture(SessionResult(result))
@@ -179,9 +207,12 @@ class PlaybackService : MediaSessionService() {
     private fun openVideo(args: Bundle): Int {
         val uri = args.getString(ARG_URI)?.let(Uri::parse)
             ?: return SessionError.ERROR_BAD_VALUE
-        if (uri.scheme != "content" || uri.authority != "media") return SessionError.ERROR_BAD_VALUE
+        val external = args.getBoolean(ARG_EXTERNAL, false)
+        if (uri.scheme != "content" || uri.authority.isNullOrBlank()) return SessionError.ERROR_BAD_VALUE
+        if (!external && uri.authority != "media") return SessionError.ERROR_BAD_VALUE
         val id = args.getLong(ARG_ID, -1L)
-        if (id < 0) return SessionError.ERROR_BAD_VALUE
+        if (!external && id < 0) return SessionError.ERROR_BAD_VALUE
+        val key = if (external) ExternalVideoPolicy.mediaKey(uri.toString()) else id.toString()
         persistPosition()
         visible = true
         audioOnly = false
@@ -189,21 +220,84 @@ class PlaybackService : MediaSessionService() {
         hiddenReason = PlaybackPolicy.resolveExitReason(PlaybackExitReason.HOME, !screenOff)
         applyVisibility()
         val current = player.currentMediaItem
-        if (current?.mediaId != id.toString() || current.localConfiguration?.uri != uri) {
+        if (current?.mediaId != key || current.localConfiguration?.uri != uri || player.mediaItemCount != 1) {
+            val memory = PlaybackMemoryStore(this)
+            val savedSubtitle = memory.attachedSubtitle(key)?.let(::subtitleConfiguration)
+            subtitleTiming.delayMs = memory.subtitleDelay(key)
+            subtitleTiming.durationUs = 0
+            pendingExternalSubtitleId = savedSubtitle?.id?.takeUnless { memory.subtitlesDisabled(key) }
+            pendingAudioFormat = null
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, memory.subtitlesDisabled(key))
+                .setSelectTextByDefault(savedSubtitle != null).build()
             val item = MediaItem.Builder()
-                .setMediaId(id.toString())
+                .setMediaId(key)
                 .setUri(uri)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(args.getString(ARG_TITLE, "视频库")).build())
+                .setSubtitleConfigurations(listOfNotNull(savedSubtitle))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(args.getString(ARG_TITLE, "视频库"))
+                    .setExtras(Bundle().apply { putString(ARG_URI, uri.toString()) }).build())
                 .build()
-            val resume = prefs.resumePosition(id).takeIf { it > 3_000L } ?: 0L
+            val resume = if (external) 0L else prefs.resumePosition(id).takeIf { it > 3_000L } ?: 0L
             player.setMediaItem(item, resume)
-            player.setPlaybackSpeed(prefs.lastSpeed)
+            player.setPlaybackSpeed(PlaybackMemoryStore(this).preference(key).speed)
             player.prepare()
         } else if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
         }
         player.play()
         if (player.currentMediaItem?.mediaMetadata?.artworkData == null) artwork.load(uri.toString())
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private fun updateSubtitleDuration() {
+        subtitleTiming.durationUs = player.duration.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000) ?: 0
+    }
+
+    private fun subtitleConfiguration(subtitle: AttachedSubtitle): MediaItem.SubtitleConfiguration? {
+        val file = SubtitleImporter.file(this, subtitle.fileName) ?: return null
+        val expectedMime = when (file.extension) { "srt" -> "application/x-subrip"; "vtt" -> "text/vtt"; "ass" -> "text/x-ssa"; else -> return null }
+        if (expectedMime != subtitle.mimeType) return null
+        return MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file)).setId("$EXTERNAL_SUBTITLE_ID:${subtitle.fileName}")
+            .setMimeType(subtitle.mimeType).setLabel(subtitle.label.ifBlank { "外挂字幕" }).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+    }
+
+    private fun attachSubtitle(args: Bundle): Int {
+        val current = player.currentMediaItem ?: return SessionError.ERROR_INVALID_STATE
+        if (args.getString(ARG_MEDIA_KEY) != current.mediaId) return SessionError.ERROR_INVALID_STATE
+        val subtitle = AttachedSubtitle(args.getString(ARG_SUBTITLE_FILE).orEmpty(), args.getString(ARG_SUBTITLE_MIME).orEmpty(), args.getString(ARG_SUBTITLE_LABEL).orEmpty().take(128))
+        val configuration = subtitleConfiguration(subtitle) ?: return SessionError.ERROR_BAD_VALUE
+        val memory = PlaybackMemoryStore(this)
+        val old = memory.attachedSubtitle(current.mediaId)
+        try { memory.saveAttachedSubtitle(current.mediaId, subtitle) }
+        catch (_: Exception) { return SessionError.ERROR_IO }
+        memory.saveSubtitlesDisabled(current.mediaId, false)
+        pendingAudioFormat = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
+            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat)
+        }
+        pendingExternalSubtitleId = configuration.id
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setSelectTextByDefault(true).build()
+        val playing = player.playWhenReady
+        val position = player.currentPosition
+        player.setMediaItem(current.buildUpon().setSubtitleConfigurations(listOf(configuration)).build(), position)
+        player.prepare()
+        player.playWhenReady = playing
+        if (old != null && old.fileName != subtitle.fileName) SubtitleImporter.file(this, old.fileName)?.delete()
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private fun setSubtitleDelay(args: Bundle): Int {
+        val current = player.currentMediaItem ?: return SessionError.ERROR_INVALID_STATE
+        if (args.getString(ARG_MEDIA_KEY) != current.mediaId || !player.isCurrentMediaItemSeekable) return SessionError.ERROR_INVALID_STATE
+        val delay = clampSubtitleDelay(args.getInt(ARG_SUBTITLE_DELAY))
+        if (delay == subtitleTiming.delayMs) return SessionResult.RESULT_SUCCESS
+        subtitleTiming.delayMs = delay
+        PlaybackMemoryStore(this).saveSubtitleDelay(current.mediaId, delay)
+        // Force a text-stream reset so discarded old cues are available when the delay moves backwards.
+        // A 1ms seek avoids ExoPlayer's exact-same-position seek optimisation.
+        player.seekTo((player.currentPosition + 1).coerceAtMost((player.duration - 1).coerceAtLeast(0)))
         return SessionResult.RESULT_SUCCESS
     }
 
@@ -317,11 +411,21 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         internal const val ACTION_RESUME = "com.local.videolib.player.RESUME"
+        internal const val ACTION_HOLD_URI = "com.local.videolib.player.HOLD_URI"
         internal const val COMMAND_OPEN = "com.local.videolib.player.OPEN"
         internal const val COMMAND_VISIBILITY = "com.local.videolib.player.VISIBILITY"
         internal const val COMMAND_AUDIO = "com.local.videolib.player.AUDIO"
+        internal const val COMMAND_ATTACH_SUBTITLE = "com.local.videolib.player.ATTACH_SUBTITLE"
+        internal const val COMMAND_SUBTITLE_DELAY = "com.local.videolib.player.SUBTITLE_DELAY"
+        internal const val ARG_MEDIA_KEY = "media_key"
+        internal const val ARG_SUBTITLE_FILE = "subtitle_file"
+        internal const val ARG_SUBTITLE_MIME = "subtitle_mime"
+        internal const val ARG_SUBTITLE_LABEL = "subtitle_label"
+        internal const val ARG_SUBTITLE_DELAY = "subtitle_delay"
+        private const val EXTERNAL_SUBTITLE_ID = "videolib-external-subtitle"
         internal const val ARG_URI = "uri"
         internal const val ARG_ID = "id"
+        internal const val ARG_EXTERNAL = "external"
         internal const val ARG_TITLE = "title"
         internal const val ARG_VISIBLE = "visible"
         internal const val ARG_EXIT_REASON = "exit_reason"

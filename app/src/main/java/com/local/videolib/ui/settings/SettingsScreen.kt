@@ -156,6 +156,13 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::updateLongPressSpeed,
                     )
                     RowDivider()
+                    SwitchRow(
+                        title = "滑动预览",
+                        subtitle = "滑动调整进度时显示画面，关闭后仅显示时间",
+                        checked = viewModel.seekPreviewEnabled,
+                        onCheckedChange = viewModel::updateSeekPreview,
+                    )
+                    RowDivider()
                     ActionRow(
                         title = "播放进度",
                         subtitle = if (viewModel.resumeCount == 0) {
@@ -208,6 +215,16 @@ fun SettingsScreen(
                     InfoRow(
                         title = "版本",
                         value = versionName,
+                    )
+                    RowDivider()
+                    InfoRow(
+                        title = "作者",
+                        value = "白毛不吃折耳根",
+                    )
+                    RowDivider()
+                    InfoRow(
+                        title = "GitHub",
+                        value = "BoogiePop-13",
                     )
                     RowDivider()
                     ActionRow(

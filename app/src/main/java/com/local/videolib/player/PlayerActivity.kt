@@ -6,6 +6,8 @@ import android.util.Rational
 import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
+import android.content.ClipData
+import android.net.Uri
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
@@ -13,57 +15,33 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.widget.Toast
 import android.view.WindowManager
+import android.view.LayoutInflater
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,15 +52,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import com.local.videolib.R
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -98,18 +73,24 @@ import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.lifecycle.lifecycleScope
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.data.VideoItem
-import com.local.videolib.ui.components.LibraryDropdownMenu
-import com.local.videolib.ui.components.LibraryDropdownMenuItem
+import com.local.videolib.R
+import com.local.videolib.ui.VideoDetailsDialog
+import com.local.videolib.ui.components.LibraryPillSurface
+import com.local.videolib.ui.components.PillMenuOverlayHost
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import com.local.videolib.ui.theme.VideoLibTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val PlayerControlBackground = Color.White.copy(alpha = 0.14f)
-private val PlayerControlBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -118,19 +99,34 @@ class PlayerActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private lateinit var prefs: PrefsStore
     private var pendingOpen: Intent? = null
+    private var openRequestSerial = 0
     private var activityVisible = false
     private var audioOnlyRequested = false
     private var exitReason = PlaybackExitReason.HOME
     private var mediaKey by mutableStateOf("")
-    private var initialResumeMs by mutableLongStateOf(0L)
     private var pipEnabled by mutableStateOf(false)
     private var longPressSpeedEnabled by mutableStateOf(true)
+    private var seekPreviewEnabled by mutableStateOf(true)
+    private var subtitleImporting by mutableStateOf(false)
+    private var pickingSubtitle = false
+    private var resumeAfterSubtitlePicker = false
+    private var subtitlePickerKey = ""
+    private val subtitlePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickingSubtitle = false
+        if (activityVisible) resumeAfterSubtitlePicker()
+        if (uri != null) importSubtitle(uri, subtitlePickerKey)
+    }
 
     private var pipMode by mutableStateOf(false)
+    private var pipEntryPending = false
+    private var lastPipActionsPlaying: Boolean? = null
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            Toast.makeText(this@PlayerActivity, "视频无法播放，文件可能已失效或格式不受支持", Toast.LENGTH_LONG).show()
+        }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            runCatching { setPictureInPictureParams(pipParams()) }
+            updatePipActions()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -140,11 +136,15 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pickingSubtitle = savedInstanceState?.getBoolean("picking_subtitle") ?: false
+        resumeAfterSubtitlePicker = savedInstanceState?.getBoolean("resume_after_subtitle") ?: false
+        subtitlePickerKey = savedInstanceState?.getString("subtitle_picker_key").orEmpty()
         if (intent.getStringExtra(EXTRA_URI) == null && intent.action != PlaybackService.ACTION_RESUME) {
             finish()
             return
         }
         prefs = PrefsStore(applicationContext)
+        seekPreviewEnabled = prefs.seekPreviewEnabled
         pendingOpen = intent.takeIf { it.hasExtra(EXTRA_URI) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = leavePlayer()
@@ -152,23 +152,16 @@ class PlayerActivity : ComponentActivity() {
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            show(WindowInsetsCompat.Type.systemBars())
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        hidePlayerStatusBar()
 
         PipActions.onRewind = {
             player?.seekBack()
-            runCatching { setPictureInPictureParams(pipParams()) }
         }
         PipActions.onForward = {
             player?.seekForward()
-            runCatching { setPictureInPictureParams(pipParams()) }
         }
         PipActions.onTogglePlay = {
             player?.let { if (it.isPlaying) it.pause() else it.play() }
-            runCatching { setPictureInPictureParams(pipParams()) }
         }
 
         setContent {
@@ -181,15 +174,25 @@ class PlayerActivity : ComponentActivity() {
                         PlayerScreen(
                             player = controller,
                             initialSpeed = controller.playbackParameters.speed,
-                            resumeMs = initialResumeMs,
                             longPressSpeedEnabled = longPressSpeedEnabled,
-                            onSpeedChanged = { prefs.lastSpeed = it },
-                            onBack = { leavePlayer() },
+                            seekPreviewEnabled = seekPreviewEnabled,
+                            onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
                             onRotate = { rotate() },
                             miniMode = pipMode,
                             pipEnabled = pipEnabled,
                             onEnterPip = { enterPipMode() },
                             onAudioOnly = { enterAudioMode() },
+                            subtitleImporting = subtitleImporting,
+                            onImportSubtitle = { pickSubtitle() },
+                            onSubtitleDelay = { delay, result ->
+                                sendCommand(PlaybackService.COMMAND_SUBTITLE_DELAY, Bundle().apply {
+                                    putString(PlaybackService.ARG_MEDIA_KEY, controller.currentMediaItem?.mediaId)
+                                    putInt(PlaybackService.ARG_SUBTITLE_DELAY, delay)
+                                }) { code ->
+                                    result(code == SessionResult.RESULT_SUCCESS)
+                                    if (code != SessionResult.RESULT_SUCCESS) Toast.makeText(this@PlayerActivity, "字幕延迟调整失败，请重试", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                         )
                     }
                 }
@@ -207,12 +210,33 @@ class PlayerActivity : ComponentActivity() {
                     mediaKey = controller.currentMediaItem?.mediaId.orEmpty()
                     controller.addListener(playerListener)
                     if (activityVisible) openPendingOrResume()
+                    if (activityVisible) resumeAfterSubtitlePicker()
                 }.onFailure {
                     Toast.makeText(this, "无法连接播放器，请重新打开视频", Toast.LENGTH_LONG).show()
                     finish()
                 }
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun hidePlayerStatusBar() {
+        if (isFinishing || isDestroyed || isInPictureInPictureMode) return
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+            hide(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hidePlayerStatusBar()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (activityVisible) hidePlayerStatusBar()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -228,17 +252,35 @@ class PlayerActivity : ComponentActivity() {
         val request = pendingOpen
         pendingOpen = null
         if (request != null) {
+            val serial = ++openRequestSerial
             val id = request.getLongExtra(EXTRA_ID, -1L)
-            initialResumeMs = if (controller.currentMediaItem?.mediaId == id.toString()) 0L else prefs.resumePosition(id)
+            val external = request.getBooleanExtra(EXTRA_EXTERNAL, false)
+            if (external) {
+                // A service-scoped URI grant keeps playback readable when the forwarding Activity finishes.
+                // https://developer.android.com/reference/android/content/Intent#FLAG_GRANT_READ_URI_PERMISSION
+                try {
+                    val uri = requireNotNull(request.data)
+                    startService(Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_HOLD_URI)
+                        .setData(uri).apply { clipData = ClipData.newRawUri("video", uri) }
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                } catch (_: Exception) {
+                    Toast.makeText(this, "无法保留视频读取权限，请从原应用重新打开", Toast.LENGTH_LONG).show()
+                    finish(); return
+                }
+            }
             sendCommand(PlaybackService.COMMAND_OPEN, Bundle().apply {
                 putString(PlaybackService.ARG_URI, request.getStringExtra(EXTRA_URI))
                 putLong(PlaybackService.ARG_ID, id)
+                putBoolean(PlaybackService.ARG_EXTERNAL, external)
                 putString(PlaybackService.ARG_TITLE, request.getStringExtra(EXTRA_TITLE))
             }) { result ->
-                if (result != SessionResult.RESULT_SUCCESS) finish()
+                if (serial != openRequestSerial) return@sendCommand
+                if (result != SessionResult.RESULT_SUCCESS) {
+                    Toast.makeText(this, "无法打开视频，请检查文件及读取权限", Toast.LENGTH_LONG).show()
+                    finish()
+                }
             }
         } else {
-            initialResumeMs = 0L
             sendVisibility(true) {
                 if (player?.currentMediaItem == null) finish()
             }
@@ -292,16 +334,75 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!isInPictureInPictureMode) pipEntryPending = false
+        hidePlayerStatusBar()
         pipEnabled = prefs.pipEnabled
         longPressSpeedEnabled = prefs.longPressSpeedEnabled
+        seekPreviewEnabled = prefs.seekPreviewEnabled
+        resumeAfterSubtitlePicker()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("picking_subtitle", pickingSubtitle)
+        outState.putBoolean("resume_after_subtitle", resumeAfterSubtitlePicker)
+        outState.putString("subtitle_picker_key", subtitlePickerKey)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun resumeAfterSubtitlePicker() {
+        if (!pickingSubtitle && resumeAfterSubtitlePicker && player != null) {
+            resumeAfterSubtitlePicker = false
+            if (player?.currentMediaItem?.mediaId == subtitlePickerKey) player?.play()
+        }
+    }
+
+    private fun pickSubtitle() {
+        val controller = player ?: return
+        if (subtitleImporting || pickingSubtitle || controller.currentMediaItem == null) return
+        subtitlePickerKey = controller.currentMediaItem?.mediaId.orEmpty()
+        resumeAfterSubtitlePicker = controller.playWhenReady
+        pickingSubtitle = true
+        try { subtitlePicker.launch(arrayOf("*/*")) }
+        catch (_: Exception) {
+            pickingSubtitle = false
+            resumeAfterSubtitlePicker = false
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun importSubtitle(uri: Uri, expectedKey: String) {
+        lifecycleScope.launch {
+            subtitleImporting = true
+            try {
+                val subtitle = SubtitleImporter.import(applicationContext, uri)
+                if (player?.currentMediaItem?.mediaId != expectedKey) {
+                    SubtitleImporter.file(applicationContext, subtitle.fileName)?.delete()
+                    Toast.makeText(this@PlayerActivity, "当前视频已变化，请重新选择字幕", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                sendCommand(PlaybackService.COMMAND_ATTACH_SUBTITLE, Bundle().apply {
+                    putString(PlaybackService.ARG_MEDIA_KEY, expectedKey)
+                    putString(PlaybackService.ARG_SUBTITLE_FILE, subtitle.fileName)
+                    putString(PlaybackService.ARG_SUBTITLE_MIME, subtitle.mimeType)
+                    putString(PlaybackService.ARG_SUBTITLE_LABEL, subtitle.label)
+                }) { code ->
+                    if (code != SessionResult.RESULT_SUCCESS) SubtitleImporter.file(applicationContext, subtitle.fileName)?.delete()
+                    Toast.makeText(this@PlayerActivity, if (code == SessionResult.RESULT_SUCCESS) "字幕已导入" else "字幕导入失败，请重试", Toast.LENGTH_SHORT).show()
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (error: Exception) {
+                Toast.makeText(this@PlayerActivity, if (error is IllegalArgumentException) error.message ?: "字幕格式无法识别" else "无法读取字幕，请检查文件后重试", Toast.LENGTH_LONG).show()
+            } finally { subtitleImporting = false }
+        }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (pickingSubtitle) return
         if (isFinishing || exitReason == PlaybackExitReason.RETURN) return
         exitReason = PlaybackExitReason.HOME
         val reason = PlaybackPolicy.resolveExitReason(exitReason, getSystemService(PowerManager::class.java).isInteractive)
-        // 这台机型上 autoEnter 不生效，改为显式进入；seamlessResize=false 让过渡更干脆
+        // This device uses explicit entry; system PiP gestures remain system-owned.
         val p = player ?: return
         if (PlaybackPolicy.onLeave(
                 p.playWhenReady && p.playbackState != Player.STATE_ENDED,
@@ -311,34 +412,43 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** 小窗参数：autoEnter 让系统接管返回桌面的过渡，避免多一次启动动画 */
-    private fun pipParams(): PictureInPictureParams {
+    private fun pipEntryParams(playing: Boolean): PictureInPictureParams {
         val size = player?.videoSize
-        val ratio = if (size != null && size.height > 0) {
+        val ratio = if (size != null && size.width > 0 && size.height > 0) {
             size.width.toFloat() / size.height.toFloat()
         } else {
             16f / 9f
         }
-        val playing = player?.isPlaying == true
         return PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(ratio.coerceIn(0.5f, 2.4f).times(1000).toInt(), 1000))
+            .setAspectRatio(Rational(ratio.coerceIn(0.5f, 2.39f).times(1000).toInt(), 1000))
             .setActions(pipRemoteActions(this, playing))
-            // 关闭“无缝缩放”：小窗直接以最终尺寸出现，不再播放放大/缩小过渡动画
+            // This controls the transition style, not whether the system can resize PiP.
             .setSeamlessResizeEnabled(false)
             .build()
     }
 
-    private fun enterPipMode() {
-        val p = player ?: return
-        val size = p.videoSize
-        val ratio = if (size.height > 0) {
-            size.width.toFloat() / size.height.toFloat()
-        } else {
-            16f / 9f
-        }
-        val params = pipParams()
+    private fun updatePipActions() {
+        if (!isInPictureInPictureMode) return
+        val playing = player?.isPlaying == true
+        if (lastPipActionsPlaying == playing) return
+        // The system merges only explicitly supplied fields. Do not resubmit geometry.
         runCatching {
-            setPictureInPictureParams(params)
-            enterPictureInPictureMode(params)
+            setPictureInPictureParams(PictureInPictureParams.Builder()
+                .setActions(pipRemoteActions(this, playing)).build())
+        }.onSuccess { lastPipActionsPlaying = playing }
+    }
+
+    private fun enterPipMode() {
+        if (isInPictureInPictureMode || pipEntryPending || isFinishing || isDestroyed) return
+        val p = player ?: return
+        val playing = p.isPlaying
+        val params = pipEntryParams(playing)
+        pipEntryPending = true
+        lastPipActionsPlaying = playing
+        val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+        if (!entered) {
+            pipEntryPending = false
+            lastPipActionsPlaying = null
         }
     }
 
@@ -347,7 +457,12 @@ class PlayerActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipEntryPending = false
         pipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) updatePipActions() else {
+            lastPipActionsPlaying = null
+            hidePlayerStatusBar()
+        }
     }
 
     private fun rotate() {
@@ -380,6 +495,16 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_URI = "extra_uri"
         private const val EXTRA_ID = "extra_id"
         private const val EXTRA_TITLE = "extra_title"
+        private const val EXTRA_EXTERNAL = "extra_external"
+
+        internal fun externalIntent(context: Context, uri: Uri, title: String): Intent =
+            Intent(context, PlayerActivity::class.java)
+                .setDataAndType(uri, "video/*")
+                .apply { clipData = ClipData.newRawUri("video", uri) }
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(EXTRA_URI, uri.toString())
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_EXTERNAL, true)
 
         fun start(context: Context, item: VideoItem) {
             context.startActivity(
@@ -392,40 +517,74 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PlayerScreen(
     player: Player,
     initialSpeed: Float,
-    resumeMs: Long,
     longPressSpeedEnabled: Boolean,
+    seekPreviewEnabled: Boolean,
     miniMode: Boolean = false,
     onSpeedChanged: (Float) -> Unit,
-    onBack: () -> Unit,
     onRotate: () -> Unit,
     pipEnabled: Boolean = false,
     onEnterPip: () -> Unit = {},
     onAudioOnly: () -> Unit = {},
+    subtitleImporting: Boolean = false,
+    onImportSubtitle: () -> Unit,
+    onSubtitleDelay: (Int, (Boolean) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
+    val hazeState = remember { HazeState() }
+    val memory = remember { PlaybackMemoryStore(context) }
+    val currentKey = player.currentMediaItem?.mediaId.orEmpty()
+    val sourceUri = player.currentMediaItem?.let { item ->
+        item.mediaMetadata.extras?.getString(PlaybackService.ARG_URI)?.let(Uri::parse) ?: item.localConfiguration?.uri
+    }
+    val preview = remember(sourceUri, seekPreviewEnabled) { if (seekPreviewEnabled) VideoPreviewRepository(context, sourceUri) else null }
+    DisposableEffect(preview) { onDispose { preview?.close() } }
+    var chapters by remember { mutableStateOf<List<VideoChapter>>(emptyList()) }
+    var marks by remember { mutableStateOf<List<VideoBookmark>>(emptyList()) }
+    var chaptersLoading by remember { mutableStateOf(true) }
+    var marksLoading by remember { mutableStateOf(true) }
+    LaunchedEffect(currentKey, sourceUri) {
+        marks = withContext(Dispatchers.IO) { memory.bookmarks(currentKey) }
+        marksLoading = false
+        chapters = sourceUri?.let { readVideoChapters(context.applicationContext, it) }.orEmpty()
+        chaptersLoading = false
+    }
 
     var duration by remember { mutableLongStateOf(0L) }
+    val progressTicks = remember(chapters, marks, duration) { timelineTicks(chapters, marks, duration) }
     var position by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
+    var pausedOrEnded by remember { mutableStateOf(!player.playWhenReady || player.playbackState == Player.STATE_ENDED) }
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
-    var speedMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
+    var popupVisible by remember { mutableStateOf(false) }
+    var detailsVisible by remember { mutableStateOf(false) }
+    var timelineVisible by remember { mutableStateOf(false) }
+    var tracksVisible by remember { mutableStateOf(false) }
+    var subtitleDelayMs by remember { mutableStateOf(memory.subtitleDelay(currentKey)) }
+    var subtitleDelayPending by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(initialSpeed) }
     var boosting by remember { mutableStateOf(false) }
-    var resizeMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var resizeMode by remember { mutableStateOf(memory.preference(currentKey).resizeMode) }
     var scrubbing by remember { mutableStateOf(false) }
+    LaunchedEffect(preview, duration > 0) { if (duration > 0) preview?.warm(duration, player.currentPosition) }
+    LaunchedEffect(preview, scrubbing) { if (!scrubbing) preview?.deactivate() }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var hint by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(player) {
-        if (resumeMs > 3_000L) hint = "从 ${formatTime(resumeMs)} 继续播放"
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
+                if (!boosting) speed = parameters.speed
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
     }
 
     LaunchedEffect(player) {
@@ -433,6 +592,7 @@ private fun PlayerScreen(
             duration = player.duration.coerceAtLeast(0L)
             if (!scrubbing) position = player.currentPosition
             playing = player.isPlaying
+            pausedOrEnded = !player.playWhenReady || player.playbackState == Player.STATE_ENDED
             delay(250)
         }
     }
@@ -441,11 +601,13 @@ private fun PlayerScreen(
         if (miniMode) {
             controlsVisible = false
             locked = false
+            timelineVisible = false
+            tracksVisible = false
         }
     }
 
-    LaunchedEffect(controlsVisible, playing, scrubbing) {
-        if (controlsVisible && playing && !scrubbing && !locked) {
+    LaunchedEffect(controlsVisible, playing, scrubbing, locked, popupVisible, detailsVisible, timelineVisible, tracksVisible) {
+        if (controlsVisible && playing && !scrubbing && !locked && !popupVisible && !detailsVisible && !timelineVisible && !tracksVisible) {
             delay(3500)
             controlsVisible = false
         }
@@ -473,7 +635,51 @@ private fun PlayerScreen(
             .coerceIn(0L, if (duration > 0) duration else Long.MAX_VALUE)
         player.seekTo(target)
         position = target
+    }
+
+    fun togglePlayback() {
+        when {
+            player.playbackState == Player.STATE_ENDED -> { player.seekTo(0L); player.play() }
+            player.isPlaying -> player.pause()
+            else -> player.play()
+        }
         controlsVisible = true
+    }
+
+    if (detailsVisible && !miniMode) {
+        val item = player.currentMediaItem
+        val source = item?.mediaMetadata?.extras?.getString(PlaybackService.ARG_URI)
+            ?: item?.localConfiguration?.uri?.toString()
+        if (source != null) VideoDetailsDialog(Uri.parse(source), item?.mediaMetadata?.title?.toString().orEmpty(),
+            { detailsVisible = false }, hazeState = hazeState)
+    }
+
+    if (timelineVisible && !miniMode) {
+        PlaybackTimelineDialog(currentKey, duration, position,
+            player.isCurrentMediaItemSeekable, { player.currentPosition }, memory, hazeState,
+            chapters = chapters, loadingChapters = chaptersLoading, marks = marks, loadingMarks = marksLoading,
+            onBookmarksChanged = { marks = it },
+            onSeek = { target ->
+                player.seekTo(target.coerceIn(0, duration.coerceAtLeast(0)))
+                position = player.currentPosition
+                controlsVisible = true
+                timelineVisible = false
+            }, onDismiss = { timelineVisible = false; controlsVisible = true })
+    }
+
+    if (tracksVisible && !miniMode) {
+        PlaybackTracksDialog(player, hazeState, memory, currentKey, subtitleDelayMs, subtitleDelayPending, subtitleImporting,
+            onDelay = { requested ->
+                if (!subtitleDelayPending) {
+                    subtitleDelayPending = true
+                    val value = clampSubtitleDelay(requested)
+                    onSubtitleDelay(value) { success ->
+                        if (success) subtitleDelayMs = value
+                        subtitleDelayPending = false
+                    }
+                }
+            }, onImport = { tracksVisible = false; onImportSubtitle() },
+            onDismiss = { tracksVisible = false; controlsVisible = true })
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -484,11 +690,13 @@ private fun PlayerScreen(
         position = target
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    PillMenuOverlayHost(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().hazeSource(hazeState),
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                // Haze's video sample uses TextureView so the source contains the video pixels.
+                // https://github.com/chrisbanes/haze/blob/1.6.10/sample/shared/src/androidMain/kotlin/dev/chrisbanes/haze/sample/ExoPlayerSample.kt
+                (LayoutInflater.from(ctx).inflate(R.layout.player_surface, null, false) as PlayerView).apply {
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     this.player = player
@@ -507,35 +715,39 @@ private fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
+                .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
                 .padding(bottom = 8.dp)
-                .pointerInput(locked, duration) {
+                .pointerInput(longPressSpeedEnabled, locked, duration) {
                     detectTapGestures(
+                        onPress = {
+                            val restoreSpeed = speed
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                if (boosting) {
+                                    player.setPlaybackSpeed(restoreSpeed)
+                                    boosting = false
+                                }
+                            }
+                        },
                         onTap = { toggleControls() },
                         onDoubleTap = { offset ->
                             if (!locked) {
-                                if (offset.x < size.width / 2f) seekBy(-10_000) else seekBy(10_000)
+                                when {
+                                    offset.x < size.width / 3f -> seekBy(-10_000L)
+                                    offset.x >= size.width * 2f / 3f -> seekBy(10_000L)
+                                    else -> togglePlayback()
+                                }
                             }
                         },
+                        // One recognizer consumes the long press, so release cannot become a tap.
+                        onLongPress = if (longPressSpeedEnabled && !locked) {
+                            {
+                                boosting = true
+                                player.setPlaybackSpeed(2f)
+                            }
+                        } else null,
                     )
-                }
-                .pointerInput(longPressSpeedEnabled, locked, speed) {
-                    if (!longPressSpeedEnabled || locked) return@pointerInput
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        val upBeforeTimeout = withTimeoutOrNull(
-                            viewConfiguration.longPressTimeoutMillis,
-                        ) {
-                            waitForUpOrCancellation()
-                        }
-                        if (upBeforeTimeout == null) {
-                            boosting = true
-                            player.setPlaybackSpeed(2f)
-                            waitForUpOrCancellation()
-                            boosting = false
-                            player.setPlaybackSpeed(speed)
-                        }
-                    }
                 }
                 .pointerInput(locked, duration) {
                     if (locked) return@pointerInput
@@ -604,335 +816,59 @@ private fun PlayerScreen(
                 },
         )
 
-        if (scrubbing && duration > 0 && !controlsVisible) {
+        if (scrubbing && duration > 0 && !controlsVisible && playing) {
             val target = (scrubFraction.toDouble() * duration).toLong()
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 72.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = "${formatTime(target)} / ${formatTime(duration)}",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            PlayerGestureSeekPreview(preview, target, hazeState)
         }
 
         hint?.let { text ->
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text(text = text, color = Color.White, fontSize = 14.sp)
-            }
+            PlayerHintPill(hazeState, text, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 72.dp))
         }
 
+        if (subtitleImporting) PlayerHintPill(hazeState, "正在导入字幕…", Modifier.align(Alignment.Center))
+
         if (boosting) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 56.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = "2x",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            val topPadding = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 16.dp else 56.dp
+            PlayerHintPill(hazeState, "2X",
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = topPadding))
         }
 
         AnimatedVisibility(
-            visible = controlsVisible || !playing,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
+            // A seek can briefly buffer without pausing; buffering must not reveal the controls.
+            visible = (controlsVisible || pausedOrEnded) && !detailsVisible && !timelineVisible && !tracksVisible,
+            enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f))) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                            tint = Color.White,
-                        )
-                    }
-                    Text(
-                        text = formatTime(position),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (!locked) {
-                        IconButton(onClick = onAudioOnly) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_lucide_headphones),
-                                contentDescription = "音频播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-                    if (!locked && pipEnabled) {
-                        IconButton(onClick = onEnterPip) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_lucide_pip),
-                                contentDescription = "小窗播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-                    if (!locked) {
-                        Box {
-                            IconButton(onClick = { moreMenu = true }) {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    contentDescription = "更多",
-                                    tint = Color.White,
-                                )
-                            }
-                            LibraryDropdownMenu(
-                                expanded = moreMenu,
-                                onDismissRequest = { moreMenu = false },
-                                offset = DpOffset((-4).dp, (-2).dp),
-                                containerColor = PlayerControlBackground,
-                                border = PlayerControlBorder,
-                                shadowElevation = 0.dp,
-                            ) {
-                                listOf(
-                                    "适应屏幕" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                                    "拉伸填满" to AspectRatioFrameLayout.RESIZE_MODE_FILL,
-                                    "裁剪填满" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-                                ).forEach { (label, mode) ->
-                                    LibraryDropdownMenuItem(
-                                        text = label,
-                                        selected = mode == resizeMode,
-                                        contentColor = Color.White.copy(alpha = if (mode == resizeMode) 1f else 0.7f),
-                                        onClick = {
-                                            resizeMode = mode
-                                            moreMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(36.dp),
-                ) {
-                    IconButton(onClick = { seekBy(-10_000) }, enabled = !locked) {
-                        Icon(
-                            Icons.Default.Replay10,
-                            contentDescription = "快退 10 秒",
-                            tint = Color.White,
-                            modifier = Modifier.size(36.dp),
-                        )
-                    }
-                    val ended = player.playbackState == Player.STATE_ENDED
-                    IconButton(
-                        onClick = {
-                            when {
-                                ended -> {
-                                    player.seekTo(0L)
-                                    player.play()
-                                }
-                                player.isPlaying -> player.pause()
-                                else -> player.play()
-                            }
-                            controlsVisible = true
-                        },
-                        modifier = Modifier
-                            .size(64.dp)
-                            .background(Color.White.copy(alpha = 0.12f), CircleShape),
-                    ) {
-                        if (ended) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_lucide_reset),
-                                contentDescription = "重新播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(36.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (playing) "暂停" else "播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(40.dp),
-                            )
-                        }
-                    }
-                    IconButton(onClick = { seekBy(10_000) }, enabled = !locked) {
-                        Icon(
-                            Icons.Default.Forward10,
-                            contentDescription = "快进 10 秒",
-                            tint = Color.White,
-                            modifier = Modifier.size(36.dp),
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(PlayerControlBackground)
-                        .border(
-                            border = PlayerControlBorder,
-                            shape = RoundedCornerShape(20.dp),
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    if (locked) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            IconButton(onClick = { locked = false }) {
-                                Icon(
-                                    Icons.Default.LockOpen,
-                                    contentDescription = "解锁",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
-                        return@Column
-                    }
-
-                    val shownFraction = if (duration > 0) {
-                        if (scrubbing) scrubFraction else (position.toFloat() / duration)
-                    } else {
-                        0f
-                    }
-                    val shownPosition = if (scrubbing && duration > 0) {
-                        (scrubFraction.toDouble() * duration).toLong()
-                    } else {
-                        position
-                    }
-
-                    Slider(
-                        value = shownFraction.coerceIn(0f, 1f),
-                        onValueChange = { value ->
-                            scrubbing = true
-                            scrubFraction = value
-                            controlsVisible = true
-                        },
-                        onValueChangeFinished = {
-                            seekToFraction(scrubFraction)
-                            scrubbing = false
-                        },
-                        thumb = {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .background(Color.White, CircleShape),
-                            )
-                        },
-                        track = { sliderState ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color.White.copy(alpha = 0.28f)),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(sliderState.coercedValueAsFraction)
-                                        .height(4.dp)
-                                        .background(Color.White),
-                                )
-                            }
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                        ),
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = formatTime(shownPosition),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                        )
-                        Text(
-                            text = " / ${formatTime(duration)}",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 13.sp,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Box {
-                            TextButton(onClick = { speedMenu = true }) {
-                                Text(
-                                    text = formatSpeed(if (boosting) 2f else speed),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                            LibraryDropdownMenu(
-                                expanded = speedMenu,
-                                onDismissRequest = { speedMenu = false },
-                                containerColor = PlayerControlBackground,
-                                border = PlayerControlBorder,
-                                shadowElevation = 0.dp,
-                            ) {
-                                listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
-                                    LibraryDropdownMenuItem(
-                                        text = formatSpeed(value),
-                                        selected = value == speed,
-                                        contentColor = Color.White.copy(alpha = if (value == speed) 1f else 0.7f),
-                                        onClick = {
-                                            applySpeed(value)
-                                            speedMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(onClick = onRotate) {
-                            Icon(
-                                Icons.Default.ScreenRotation,
-                                contentDescription = "旋转",
-                                tint = Color.White,
-                            )
-                        }
-                        IconButton(onClick = { locked = true }) {
-                            Icon(Icons.Default.Lock, contentDescription = "锁定", tint = Color.White)
-                        }
-                    }
-                }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f))) {
+                val shownPosition = if (scrubbing && duration > 0) (scrubFraction.toDouble() * duration).toLong() else position
+                PlayerControls(
+                    hazeState = hazeState,
+                    title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty().ifBlank { "视频" },
+                    position = shownPosition, duration = duration, playing = playing,
+                    ticks = progressTicks,
+                    scrubbing = scrubbing, preview = preview,
+                    ended = player.playbackState == Player.STATE_ENDED, locked = locked,
+                    speed = if (boosting) 2f else speed, resizeMode = resizeMode, pipEnabled = pipEnabled,
+                    onPlayPause = ::togglePlayback,
+                    onScrub = { value -> scrubbing = true; scrubFraction = value; controlsVisible = true },
+                    onScrubFinished = { if (scrubbing) seekToFraction(scrubFraction); scrubbing = false },
+                    onSpeed = { applySpeed(it) }, onResize = { resizeMode = it; memory.saveResizeMode(currentKey, it) },
+                    onAudio = onAudioOnly, onPip = onEnterPip, onRotate = onRotate,
+                    onLock = { locked = it }, onDetails = { detailsVisible = true },
+                    onTimeline = { timelineVisible = true },
+                    onTracks = { tracksVisible = true },
+                    onPopupVisible = { popupVisible = it },
+                )
             }
         }
         }
+    }
+}
+
+@Composable
+internal fun PlayerHintPill(hazeState: HazeState, text: String, modifier: Modifier = Modifier) {
+    LibraryPillSurface(hazeState, CircleShape, modifier.width(IntrinsicSize.Max).height(IntrinsicSize.Min)) {
+        Text(text, color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
     }
 }
 
@@ -964,12 +900,7 @@ private fun setVolumeStep(context: Context, step: Int) {
     am.setStreamVolume(AudioManager.STREAM_MUSIC, step.coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
 }
 
-private fun formatSpeed(value: Float): String {
-    val rounded = (value * 100).roundToInt() / 100f
-    return if (rounded % 1f == 0f) "${rounded.toInt()}x" else "${rounded}x"
-}
-
-private fun formatTime(ms: Long): String {
+internal fun formatTime(ms: Long): String {
     if (ms <= 0) return "00:00"
     val total = ms / 1000
     val h = total / 3600

@@ -105,11 +105,11 @@ class LibraryLogicTest {
         val privateFolder = folders.first { it.id == hiddenBucket }
         assertEquals("Private", privateFolder.name)
         assertEquals(1, privateFolder.count)
-        assertEquals(4L, privateFolder.cover.id)
+        assertEquals(4L, privateFolder.cover?.id)
 
         val camera = folders.first { it.id == 1L }
         assertEquals(3, camera.count)
-        assertEquals(2L, camera.cover.id) // date = 300 最大
+        assertEquals(2L, camera.cover?.id) // date = 300 最大
     }
 
     @Test

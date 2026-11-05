@@ -15,6 +15,10 @@ class PrefsStore(context: Context) {
         get() = prefs.getBoolean(KEY_LONG_PRESS_SPEED, true)
         set(value) = prefs.edit().putBoolean(KEY_LONG_PRESS_SPEED, value).apply()
 
+    var seekPreviewEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SEEK_PREVIEW, true)
+        set(value) = prefs.edit().putBoolean(KEY_SEEK_PREVIEW, value).apply()
+
     fun resumePosition(videoId: Long): Long = prefs.getLong("pos_$videoId", 0L)
 
     fun saveResumePosition(videoId: Long, positionMs: Long) {
@@ -92,6 +96,7 @@ class PrefsStore(context: Context) {
     private companion object {
         const val KEY_SPEED = "last_speed"
         const val KEY_LONG_PRESS_SPEED = "long_press_speed"
+        const val KEY_SEEK_PREVIEW = "seek_preview_enabled"
         const val KEY_VIEW_MODE = "view_mode"
         const val KEY_PIP = "pip_enabled"
         const val KEY_BACKGROUND_PLAYBACK = "background_playback"

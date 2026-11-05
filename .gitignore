@@ -32,3 +32,4 @@ keystore.properties
 
 # 交接记录保留在本机，不随源码发布
 /HANDOVER.md
+/tasks/

@@ -33,6 +33,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var longPressSpeed by mutableStateOf(prefs.longPressSpeedEnabled)
         private set
 
+    var seekPreviewEnabled by mutableStateOf(prefs.seekPreviewEnabled)
+        private set
+
     var pipEnabled by mutableStateOf(prefs.pipEnabled)
         private set
 
@@ -92,6 +95,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun updateLongPressSpeed(value: Boolean) {
         longPressSpeed = value
         prefs.longPressSpeedEnabled = value
+    }
+
+    fun updateSeekPreview(value: Boolean) {
+        seekPreviewEnabled = value
+        prefs.seekPreviewEnabled = value
     }
 
     fun updatePipEnabled(value: Boolean) {

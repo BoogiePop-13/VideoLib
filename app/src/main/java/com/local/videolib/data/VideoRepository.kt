@@ -31,6 +31,10 @@ data class VideoItem(
     val bucketId: Long,
     val bucketName: String,
     val dateModified: Long,
+    val relativePath: String = "",
+    val volumeName: String = "external_primary",
+    val mimeType: String = "video/mp4",
+    val expiresAtSeconds: Long? = null,
 ) {
     /** 真正需要 Uri 时才解析，数据层保持纯 Kotlin，便于单元测试 */
     val uri: Uri get() = Uri.parse(uriString)
@@ -74,7 +78,8 @@ class VideoRepository private constructor(private val context: Context) {
 
     private val diskLock = Mutex()
 
-    suspend fun loadVideos(): List<VideoItem> = withContext(Dispatchers.IO) {
+    // https://developer.android.com/reference/android/provider/MediaStore#QUERY_ARG_MATCH_TRASHED
+    suspend fun loadVideos(trashed: Boolean = false): List<VideoItem> = withContext(Dispatchers.IO) {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
@@ -83,6 +88,10 @@ class VideoRepository private constructor(private val context: Context) {
             MediaStore.Video.Media.BUCKET_ID,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.VOLUME_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DATE_EXPIRES,
         )
         val sortOrder = "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
         val items = ArrayList<VideoItem>()
@@ -90,9 +99,11 @@ class VideoRepository private constructor(private val context: Context) {
         context.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             projection,
+            android.os.Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
+                putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+            },
             null,
-            null,
-            sortOrder,
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
@@ -102,13 +113,18 @@ class VideoRepository private constructor(private val context: Context) {
             val bucketNameCol =
                 cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+            val pathCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            val volumeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
+            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val expiresCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_EXPIRES)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
+                val volume = cursor.getString(volumeCol) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
                 items += VideoItem(
                     id = id,
                     uriString = android.content.ContentUris.withAppendedId(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        MediaStore.Video.Media.getContentUri(volume),
                         id,
                     ).toString(),
                     name = cursor.getString(nameCol) ?: "",
@@ -117,6 +133,10 @@ class VideoRepository private constructor(private val context: Context) {
                     bucketId = cursor.getLong(bucketIdCol),
                     bucketName = cursor.getString(bucketNameCol) ?: "",
                     dateModified = cursor.getLong(dateCol) * 1000L,
+                    relativePath = cursor.getString(pathCol).orEmpty(),
+                    volumeName = volume,
+                    mimeType = cursor.getString(mimeCol) ?: "video/mp4",
+                    expiresAtSeconds = if (cursor.isNull(expiresCol)) null else cursor.getLong(expiresCol),
                 )
             }
         }
