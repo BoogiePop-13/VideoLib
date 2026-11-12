@@ -3,9 +3,10 @@ package com.local.videolib.ui.components
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,13 +41,14 @@ internal fun MediaPanelDialog(
         }
         PillMenuOverlayHost {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
-                val shape = RoundedCornerShape(28.dp)
+                val shape = ContinuousRoundedShape(28.dp)
                 val foreground = if (dark) Color.White else Color.Black
                 val glass = if (hazeState != null) Modifier.hazeEffect(hazeState, LibraryPillHazeStyle).background(LibraryPillBackgroundColor)
                     else Modifier.background(if (dark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface)
                 Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = maxHeight), shape = shape,
                     color = Color.Transparent, contentColor = foreground, tonalElevation = 0.dp, shadowElevation = 6.dp,
                     border = if (dark) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null) {
+                    CompositionLocalProvider(LocalIndication provides GrayIndication(foreground)) {
                     Column(Modifier.clip(shape).then(glass).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(title, style = MaterialTheme.typography.titleLarge, color = foreground, modifier = Modifier.weight(1f))
@@ -55,6 +57,7 @@ internal fun MediaPanelDialog(
                             }
                         }
                         content()
+                    }
                     }
                 }
             }

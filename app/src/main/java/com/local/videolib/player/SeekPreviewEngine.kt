@@ -20,6 +20,8 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
     private val warmQueue = linkedSetOf<Long>()
     private var target: Long? = null
     private var pending: Long? = null
+    private var active = true
+    private var releaseRequested = false
     private val output = MutableStateFlow<CachedPreview<T>?>(null)
     val frame: StateFlow<CachedPreview<T>?> = output
 
@@ -27,8 +29,12 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
         try {
             for (ignored in signal) {
                 while (isActive) {
+                    val release = synchronized(lock) { releaseRequested.also { releaseRequested = false } }
+                    // Reader release is serialized with decoding; never race a native getFrame call.
+                    if (release) dispose()
                     val time = synchronized(lock) {
-                        pending?.also { pending = null } ?: warmQueue.firstOrNull()?.also { warmQueue.remove(it) }
+                        if (!active) null else pending?.also { pending = null }
+                            ?: warmQueue.firstOrNull()?.also { warmQueue.remove(it) }
                     } ?: break
                     val cached = synchronized(lock) { cache[time] }
                     val result = cached ?: read(time)
@@ -46,6 +52,7 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
     fun request(positionMs: Long) {
         val time = previewBucket(positionMs)
         synchronized(lock) {
+            if (!active) return
             target = time
             val cached = cache[time]
             if (cached != null) { pending = null; output.value = CachedPreview(time, cached) }
@@ -56,6 +63,7 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
 
     fun prefetch(positions: List<Long>, priority: Boolean = false) {
         synchronized(lock) {
+            if (!active) return
             val missing = positions.filter { it >= 0 }.map(::previewBucket).filter { cache[it] == null }
             val ordered = if (priority) missing + warmQueue else warmQueue + missing
             warmQueue.clear()
@@ -68,7 +76,21 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
         cache.nearest(previewBucket(positionMs), toleranceMs)?.let { CachedPreview(it.first, it.second) }
     }
 
-    fun deactivate() { synchronized(lock) { target = null; pending = null } }
+    fun deactivate() { synchronized(lock) { target = null; pending = null; warmQueue.clear() } }
+
+    fun setActive(value: Boolean) {
+        synchronized(lock) {
+            if (active == value) return
+            active = value
+            if (!value) {
+                target = null
+                pending = null
+                warmQueue.clear()
+                releaseRequested = true
+            }
+        }
+        signal.trySend(Unit)
+    }
     fun close() { signal.close(); worker.cancel() }
     suspend fun join() { worker.join() }
 }

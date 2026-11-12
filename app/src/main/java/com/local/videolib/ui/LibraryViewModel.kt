@@ -9,13 +9,18 @@ import android.provider.MediaStore
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.local.videolib.data.FolderItem
+import com.local.videolib.data.ForegroundRefreshGate
 import com.local.videolib.data.HiddenFolderStore
-import com.local.videolib.data.LibraryLogic
+import com.local.videolib.data.LibraryProjection
+import com.local.videolib.data.LibraryProjectionBuilder
+import com.local.videolib.data.LibraryProjectionInput
 import com.local.videolib.data.LibrarySelection
 import com.local.videolib.data.SortOption
 import com.local.videolib.data.VideoItem
@@ -23,11 +28,15 @@ import com.local.videolib.data.VideoRepository
 import com.local.videolib.data.ManagedFolder
 import com.local.videolib.data.ManagedFolderStore
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 媒体库状态。放在 ViewModel 里：旋转屏幕、返回重进都不会重新扫描媒体库；
@@ -42,13 +51,17 @@ class LibraryViewModel(
     private val hiddenStore = HiddenFolderStore(application)
     private val prefs = com.local.videolib.data.PrefsStore(application)
     private val folderStore = ManagedFolderStore(application)
-    private var managedFolders by mutableStateOf<List<ManagedFolder>>(emptyList())
+    private class LibraryRecords(val videos: List<VideoItem>, val folders: List<ManagedFolder>)
+    private var sourceRecords by mutableStateOf<LibraryRecords?>(null, referentialEqualityPolicy())
+    private var projection by mutableStateOf(LibraryProjection(), referentialEqualityPolicy())
+    private val projectionBuilder = LibraryProjectionBuilder()
     private var loadedOnce = false
-    private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
+    private val refreshGate = ForegroundRefreshGate()
     var refreshError by mutableStateOf<String?>(null)
         private set
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) { refreshRequests.tryEmit(Unit) }
+        override fun onChange(selfChange: Boolean) { load() }
     }
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -57,41 +70,57 @@ class LibraryViewModel(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver,
         )
         viewModelScope.launch {
-            refreshRequests.debounce(300).collectLatest {
+            // Finish each read; changes arriving during it stay queued for the next pass.
+            refreshRequests.receiveAsFlow().debounce(300).collect {
+                if (!refreshGate.takePending()) return@collect
                 try {
                     if (!loadedOnce) loading = true
-                    val records = folderStore.load()
-                    val updated = LibraryLogic.withManagedFolders(repository.loadVideos(), records)
-                    managedFolders = records
-                    videos = updated
-                    currentFolder?.let { previous ->
-                        currentFolder = folders.firstOrNull { it.id == previous.id }
+                    val (records, positions) = withContext(Dispatchers.IO) {
+                        LibraryRecords(repository.loadVideos(), folderStore.load()) to prefs.allResumePositions()
                     }
-                    selection = selection.intersect(filteredVideos.mapTo(HashSet()) { it.id })
-                    resumePositions = prefs.allResumePositions()
-                    loadedOnce = true
+                    if (!refreshGate.isActive) {
+                        refreshGate.request()
+                        return@collect
+                    }
+                    sourceRecords = records
+                    resumePositions = positions
                     refreshError = null
-                    repository.trimDiskCache()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    refreshError = "无法刷新媒体库，请检查视频访问权限后重试"
-                } finally {
+                    refreshGate.request()
+                    if (refreshGate.isActive) refreshError = "无法刷新媒体库，请检查视频访问权限后重试"
                     loading = false
                 }
             }
         }
     }
 
-    init { observeLibrary() }
+    private fun projectionInput(): LibraryProjectionInput? = sourceRecords?.let { records ->
+        LibraryProjectionInput(records.videos, records.folders, showHidden, hiddenIds, query, sort)
+    }
+
+    private fun observeProjection() {
+        viewModelScope.launch {
+            snapshotFlow { projectionInput() }.filterNotNull().collectLatest { input ->
+                val updated = withContext(Dispatchers.Default) { projectionBuilder.build(input) }
+                // A keystroke or refresh may arrive before the background result is delivered.
+                if (input != projectionInput()) return@collectLatest
+                projection = updated
+                currentFolder = currentFolder?.let { updated.foldersById[it.id] }
+                selection = selection.intersect(filteredVideoIds)
+                loadedOnce = true
+                loading = false
+            }
+        }
+    }
 
     override fun onCleared() {
         getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
         super.onCleared()
     }
 
-    var videos by mutableStateOf<List<VideoItem>>(emptyList())
-        private set
+    val videos: List<VideoItem> get() = projection.videos
 
     var loading by mutableStateOf(true)
         private set
@@ -162,43 +191,21 @@ class LibraryViewModel(
         }
     }
 
-    val folders: List<FolderItem> by derivedStateOf {
-        LibraryLogic.folders(videos, showHidden, hiddenIds, managedFolders)
-    }
-
-    val filteredFolders: List<FolderItem> by derivedStateOf {
-        LibraryLogic.foldersMatching(folders, query)
-    }
-
-    val filteredFolderIds: Set<Long> by derivedStateOf {
-        filteredFolders.map { it.id }.toSet()
-    }
+    val folders: List<FolderItem> get() = projection.folders
+    val filteredFolders: List<FolderItem> get() = projection.filteredFolders
+    val filteredFolderIds: Set<Long> get() = projection.filteredFolderIds
 
     /** 分页窗口：大库时只组合前 N 个，滚动到底再追加，避免一次性测量上千项 */
     var pageSize by mutableStateOf(PAGE_STEP)
         private set
 
-    // 派生状态复用筛选/排序结果；计数和分页不再各自执行全量排序。
-    // https://developer.android.com/develop/ui/compose/performance/bestpractices#use-derivedstateof
-    private val allFilteredVideos: List<VideoItem> by derivedStateOf {
-        LibraryLogic.filterAndSort(
-            videos = videos,
-            folderId = null,
-            showHidden = showHidden,
-            hiddenIds = hiddenIds,
-            query = query,
-            option = sort,
-        )
-    }
-
-    val filteredVideos: List<VideoItem> by derivedStateOf {
-        val folderId = currentFolder?.id
-        if (folderId == null) allFilteredVideos else allFilteredVideos.filter { it.bucketId == folderId }
-    }
-
-    private val filteredVideoIds: Set<Long> by derivedStateOf {
-        filteredVideos.map { it.id }.toSet()
-    }
+    private val allFilteredVideos: List<VideoItem> get() = projection.allFilteredVideos
+    val filteredVideos: List<VideoItem> get() = currentFolder?.let {
+        projection.filteredByFolder[it.id].orEmpty()
+    } ?: allFilteredVideos
+    private val filteredVideoIds: Set<Long> get() = currentFolder?.let {
+        projection.filteredIdsByFolder[it.id].orEmpty()
+    } ?: projection.filteredVideoIds
 
     val allVideosSelected: Boolean
         get() = LibrarySelection.areAllSelected(selection, filteredVideoIds)
@@ -230,7 +237,11 @@ class LibraryViewModel(
     fun isHidden(folder: FolderItem): Boolean = folder.id in hiddenIds
 
     fun load() {
-        refreshRequests.tryEmit(Unit)
+        if (refreshGate.request()) refreshRequests.trySend(Unit)
+    }
+
+    fun setLibraryActive(active: Boolean) {
+        if (refreshGate.setActive(active)) refreshRequests.trySend(Unit)
     }
 
     fun refreshThumbnailCache() {
@@ -282,7 +293,7 @@ class LibraryViewModel(
         filteredVideos.filter { selection.contains(it.id) }.map { it.uri }
 
     fun urisInFolder(folderId: Long): List<Uri> =
-        videos.filter { it.bucketId == folderId }.map { it.uri }
+        projection.videosByFolder[folderId].orEmpty().map { it.uri }
 
     fun onDeleted() {
         clearSelection()
@@ -303,6 +314,12 @@ class LibraryViewModel(
     fun unhideFolder(folder: FolderItem) {
         hiddenIds = hiddenIds - folder.id
         hiddenStore.save(hiddenIds)
+    }
+
+    // Start only after every Compose state read by snapshotFlow has been initialized.
+    init {
+        observeLibrary()
+        observeProjection()
     }
 
     private companion object {

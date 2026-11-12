@@ -1,9 +1,8 @@
 package com.local.videolib.ui.components
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -18,7 +17,7 @@ import dev.chrisbanes.haze.HazeState
 
 @Composable
 internal fun LibraryBackPill(hazeState: HazeState, elevation: Dp, onBack: () -> Unit) {
-    LibraryPillSurface(hazeState, CircleShape, Modifier.size(44.dp), shadowElevation = elevation) {
+    LibraryPillSurface(hazeState, ContinuousPillShape, Modifier.size(44.dp), shadowElevation = elevation) {
         IconButton(onClick = onBack, modifier = Modifier.fillMaxSize()) {
             Icon(painterResource(R.drawable.ic_lucide_back), contentDescription = "返回",
                 tint = Color.Black, modifier = Modifier.size(20.dp))

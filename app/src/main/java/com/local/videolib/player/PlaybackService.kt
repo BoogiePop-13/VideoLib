@@ -51,6 +51,10 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
     private lateinit var prefs: PrefsStore
+    private val progressCheckpoint = PlaybackProgressCheckpoint(
+        save = { id, position -> prefs.saveResumePosition(id, position) },
+        clear = { id -> prefs.clearResumePosition(id) },
+    )
     private lateinit var sharedPrefs: SharedPreferences
     private val subtitleTiming = SubtitleTiming()
     private var pendingExternalSubtitleId: String? = null
@@ -79,6 +83,7 @@ class PlaybackService : MediaSessionService() {
 
     private val progressSaver = object : Runnable {
         override fun run() {
+            if (!player.isPlaying) return
             persistPosition()
             handler.postDelayed(this, 5_000L)
         }
@@ -100,6 +105,15 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(10_000L)
             .build()
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                handler.removeCallbacks(progressSaver)
+                if (isPlaying) handler.postDelayed(progressSaver, 5_000L) else persistPosition()
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                persistPosition()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updateSubtitleDuration()
                 if (playbackState == Player.STATE_ENDED) persistPosition()
@@ -135,7 +149,6 @@ class PlaybackService : MediaSessionService() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
-        handler.post(progressSaver)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -378,14 +391,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun persistPosition() {
-        val id = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
-        val duration = player.duration
-        if (duration <= 0) return
-        if (player.playbackState == Player.STATE_ENDED || player.currentPosition >= duration - 2_000L) {
-            prefs.clearResumePosition(id)
-        } else {
-            prefs.saveResumePosition(id, player.currentPosition)
-        }
+        progressCheckpoint.persist(player.currentMediaItem?.mediaId?.toLongOrNull(), player.duration,
+            player.currentPosition, ended = player.playbackState == Player.STATE_ENDED)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

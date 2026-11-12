@@ -10,7 +10,8 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import java.io.File
-import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,7 +45,7 @@ class VideoRepository private constructor(private val context: Context) {
 
     // 一级缓存：内存，按可用堆的 1/8 自动伸缩（16MB ~ 96MB），按 KB 计
     private val thumbCache = object : LruCache<String, Bitmap>(memoryCacheKb()) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
     companion object {
@@ -77,9 +78,72 @@ class VideoRepository private constructor(private val context: Context) {
     }
 
     private val diskLock = Mutex()
+    private val diskCache by lazy { ThumbnailDiskCache(thumbDir) }
+
+    private val library = MediaLibrarySnapshot(object : MediaLibrarySource {
+        override suspend fun volumes(): Set<String> = MediaStore.getExternalVolumeNames(context)
+
+        override suspend fun stamp(volume: String): MediaLibraryStamp? = try {
+            MediaLibraryStamp(MediaStore.getVersion(context, volume), MediaStore.getGeneration(context, volume))
+        } catch (_: UnsupportedOperationException) { null }
+          catch (_: IllegalArgumentException) { null }
+
+        override suspend fun videos(volume: String, afterGeneration: Long?, ids: Set<Long>?) =
+            queryVideos(volume, afterGeneration = afterGeneration, ids = ids)
+
+        override suspend fun ids(volume: String): Set<Long> {
+            val ids = HashSet<Long>()
+            val coroutine = currentCoroutineContext()
+            val cursor = context.contentResolver.query(
+                MediaStore.Video.Media.getContentUri(volume),
+                arrayOf(MediaStore.Video.Media._ID), videoQueryArguments(), null,
+            ) ?: throw IOException("MediaStore did not return video IDs")
+            cursor.use {
+                while (it.moveToNext()) { coroutine.ensureActive(); ids += it.getLong(0) }
+            }
+            return ids
+        }
+    })
 
     // https://developer.android.com/reference/android/provider/MediaStore#QUERY_ARG_MATCH_TRASHED
     suspend fun loadVideos(trashed: Boolean = false): List<VideoItem> = withContext(Dispatchers.IO) {
+        if (trashed) queryVideos(MediaStore.VOLUME_EXTERNAL, trashed = true) else library.refresh()
+    }
+
+    private fun videoQueryArguments(
+        trashed: Boolean = false,
+        afterGeneration: Long? = null,
+        ids: Set<Long>? = null,
+        sortByDate: Boolean = false,
+    ) = android.os.Bundle().apply {
+        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
+        putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_EXCLUDE)
+        val clauses = ArrayList<String>()
+        val values = ArrayList<String>()
+        if (afterGeneration != null) {
+            clauses += "${MediaStore.MediaColumns.GENERATION_MODIFIED} > ?"
+            values += afterGeneration.toString()
+        }
+        if (ids != null) {
+            require(ids.isNotEmpty() && ids.size <= 500)
+            clauses += "${MediaStore.Video.Media._ID} IN (${ids.joinToString(",") { "?" }})"
+            values += ids.map { it.toString() }
+        }
+        if (clauses.isNotEmpty()) {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, clauses.joinToString(" AND "))
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, values.toTypedArray())
+        }
+        if (sortByDate) {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaStore.Video.Media.DATE_MODIFIED} DESC")
+        }
+    }
+
+    private suspend fun queryVideos(
+        volume: String,
+        trashed: Boolean = false,
+        afterGeneration: Long? = null,
+        ids: Set<Long>? = null,
+    ): List<VideoItem> {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
@@ -93,18 +157,13 @@ class VideoRepository private constructor(private val context: Context) {
             MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.DATE_EXPIRES,
         )
-        val sortOrder = "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
         val items = ArrayList<VideoItem>()
-
-        context.contentResolver.query(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            projection,
-            android.os.Bundle().apply {
-                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
-                putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
-            },
-            null,
-        )?.use { cursor ->
+        val coroutine = currentCoroutineContext()
+        val result = context.contentResolver.query(
+            MediaStore.Video.Media.getContentUri(volume), projection,
+            videoQueryArguments(trashed, afterGeneration, ids, sortByDate = trashed), null,
+        ) ?: throw IOException("MediaStore did not return video metadata")
+        result.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
@@ -119,12 +178,13 @@ class VideoRepository private constructor(private val context: Context) {
             val expiresCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_EXPIRES)
 
             while (cursor.moveToNext()) {
+                coroutine.ensureActive()
                 val id = cursor.getLong(idCol)
-                val volume = cursor.getString(volumeCol) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
+                val itemVolume = cursor.getString(volumeCol) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
                 items += VideoItem(
                     id = id,
                     uriString = android.content.ContentUris.withAppendedId(
-                        MediaStore.Video.Media.getContentUri(volume),
+                        MediaStore.Video.Media.getContentUri(itemVolume),
                         id,
                     ).toString(),
                     name = cursor.getString(nameCol) ?: "",
@@ -134,13 +194,13 @@ class VideoRepository private constructor(private val context: Context) {
                     bucketName = cursor.getString(bucketNameCol) ?: "",
                     dateModified = cursor.getLong(dateCol) * 1000L,
                     relativePath = cursor.getString(pathCol).orEmpty(),
-                    volumeName = volume,
+                    volumeName = itemVolume,
                     mimeType = cursor.getString(mimeCol) ?: "video/mp4",
                     expiresAtSeconds = if (cursor.isNull(expiresCol)) null else cursor.getLong(expiresCol),
                 )
             }
         }
-        items
+        return items
     }
 
     /**
@@ -168,17 +228,14 @@ class VideoRepository private constructor(private val context: Context) {
         generation: Long,
     ): Bitmap? {
         // 磁盘缓存
-        val file = File(thumbDir, "$key.jpg")
-        val cached = diskLock.withLock {
-            if (file.exists()) {
-                runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()?.also {
-                    if (generation == cacheGeneration) thumbCache.put(key, it)
-                }
-            } else {
-                null
-            }
+        val encoded = diskLock.withLock { diskCache.read(key) }
+        val cached = encoded?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        currentCoroutineContext().ensureActive()
+        if (cached != null) {
+            diskLock.withLock { if (generation == cacheGeneration) thumbCache.put(key, cached) }
+            return cached
         }
-        if (cached != null) return cached
+        if (encoded != null) diskLock.withLock { if (generation == cacheGeneration) diskCache.remove(key) }
 
         // MediaStore 缩略图
         var bitmap = runCatching {
@@ -208,21 +265,23 @@ class VideoRepository private constructor(private val context: Context) {
         if (bitmap == null) return null
 
         currentCoroutineContext().ensureActive()
-        writeDisk(file, key, bitmap, generation)
+        writeDisk(key, bitmap, generation)
         return bitmap
     }
 
-    private suspend fun writeDisk(file: File, key: String, bitmap: Bitmap, generation: Long) {
+    private suspend fun writeDisk(key: String, bitmap: Bitmap, generation: Long) {
+        if (generation != cacheGeneration) return
+        val encoded = runCatching {
+            ByteArrayOutputStream().use { out ->
+                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) out.toByteArray() else null
+            }
+        }.getOrNull()
+        currentCoroutineContext().ensureActive()
         diskLock.withLock {
             // 清缓存之前启动的解码仍可交付画面，但不能把旧结果重新写回缓存。
             if (generation != cacheGeneration) return@withLock
             thumbCache.put(key, bitmap)
-            runCatching {
-                if (!thumbDir.exists()) thumbDir.mkdirs()
-                FileOutputStream(file).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                }
-            }
+            if (encoded != null) runCatching { diskCache.put(key) { it.writeBytes(encoded) } }
         }
     }
 
@@ -239,8 +298,7 @@ class VideoRepository private constructor(private val context: Context) {
     /** 缩略图缓存统计：文件数 + 总字节，设置页展示用 */
     suspend fun thumbCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
         diskLock.withLock {
-            val files = thumbDir.listFiles() ?: return@withLock 0 to 0L
-            files.size to files.sumOf { it.length() }
+            diskCache.stats()
         }
     }
 
@@ -249,29 +307,14 @@ class VideoRepository private constructor(private val context: Context) {
         diskLock.withLock {
             cacheGeneration++
             thumbCache.evictAll()
-            runCatching { thumbDir.listFiles()?.forEach { it.delete() } }
+            runCatching { diskCache.clear() }
         }
     }
 
-    /** 启动时调用：磁盘缓存超过上限就按最后修改时间清理 */
+    /** Explicit maintenance uses the same byte-accounted cache as every thumbnail write. */
     suspend fun trimDiskCache(maxBytes: Long = 200L * 1024 * 1024) = withContext(Dispatchers.IO) {
         diskLock.withLock {
-            runCatching {
-                // 清理旧缓存键和旧尺寸档位，避免无法命中的历史文件占空间。
-                val validBuckets = setOf(300, 500, 720)
-                thumbDir.listFiles()?.forEach { f ->
-                    val bucket = f.nameWithoutExtension.substringAfterLast('_').toIntOrNull()
-                    if (!f.name.startsWith("v2_") || bucket !in validBuckets) f.delete()
-                }
-                val files = thumbDir.listFiles()?.toList() ?: return@runCatching
-                var total = files.sumOf { it.length() }
-                if (total <= maxBytes) return@runCatching
-                files.sortedBy { it.lastModified() }.forEach { f ->
-                    if (total <= maxBytes) return@forEach
-                    val len = f.length()
-                    if (f.delete()) total -= len
-                }
-            }
+            runCatching { diskCache.trimTo(maxBytes) }
         }
     }
 }

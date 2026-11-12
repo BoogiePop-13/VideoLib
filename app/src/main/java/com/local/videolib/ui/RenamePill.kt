@@ -2,11 +2,12 @@ package com.local.videolib.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.local.videolib.R
 import com.local.videolib.data.MediaPaths
 import com.local.videolib.ui.components.LibraryInputPill
+import com.local.videolib.ui.components.animateGrayColor
 
 @Composable
 internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
@@ -47,6 +49,7 @@ internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
         if (isVideo) MediaPaths.videoName(value.text, initial) else MediaPaths.folderName(value.text)
     }.exceptionOrNull()?.message
     val canConfirm = active && validationError == null && !manager.busy && manager.systemRequest == null
+    val confirmColor by animateGrayColor(Color.Black.copy(alpha = if (canConfirm) 1f else 0.3f))
     fun confirm() {
         if (!canConfirm) return
         when (request) {
@@ -80,7 +83,7 @@ internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
                     Icon(painterResource(R.drawable.ic_lucide_close), "取消重命名", tint = Color.Black, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = ::confirm, enabled = canConfirm) {
-                    Icon(painterResource(R.drawable.ic_lucide_check), "确认重命名", tint = Color.Black.copy(alpha = if (canConfirm) 1f else 0.3f), modifier = Modifier.size(20.dp))
+                    Icon(painterResource(R.drawable.ic_lucide_check), "确认重命名", tint = confirmColor, modifier = Modifier.size(20.dp))
                 }
             },
         )
@@ -88,7 +91,7 @@ internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
             validationError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopStart).offset(y = (-24).dp).padding(horizontal = 18.dp)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), ContinuousRoundedShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }

@@ -46,5 +46,6 @@ internal class VideoPreviewRepository(context: Context, private val uri: Uri?) {
     }
     fun nearest(positionMs: Long) = engine.nearest(positionMs)
     fun deactivate() = engine.deactivate()
+    fun setActive(active: Boolean) = engine.setActive(active)
     fun close() { engine.close(); scope.cancel() }
 }

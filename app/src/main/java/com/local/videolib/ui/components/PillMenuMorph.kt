@@ -12,18 +12,15 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +52,7 @@ internal class PillMenuMorphState(val contentLayer: GraphicsLayer) {
         get() = overlayAttached && (requestedExpanded || transitionState.currentState || transitionState.targetState || !transitionState.isIdle)
     var sourceElevation by mutableStateOf(0.dp)
     var sourceOpacity by mutableFloatStateOf(1f)
+    internal var sourceShape: Shape by mutableStateOf(ContinuousPillShape)
     internal var afterClose: (() -> Unit)? = null
 }
 
@@ -157,6 +155,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
     val horizontalInset = maxOf(WindowInsets.safeDrawing.getLeft(density, direction), WindowInsets.safeDrawing.getRight(density, direction))
     var frameClip by remember { mutableStateOf(Rect.Zero) }
     var radiusPx by remember { mutableFloatStateOf(0f) }
+    var cornerSmoothing by remember { mutableFloatStateOf(1f) }
     SubcomposeLayout(Modifier.fillMaxSize().drawWithContent {
         if (state.overlayReady) {
             drawContent()
@@ -185,7 +184,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
             ) {
                 Column(Modifier.width(IntrinsicSize.Max).drawWithContent {
                     val clip = frameClip
-                    val path = Path().apply { addRoundRect(RoundRect(0f, 0f, clip.width, clip.height, CornerRadius(radiusPx))) }
+                    val path = continuousRoundedPath(Rect(0f, 0f, clip.width, clip.height), radiusPx, smoothing = cornerSmoothing)
                     clipPath(path) { this@drawWithContent.drawContent() }
                 }.graphicsLayer { alpha = ((progress - 0.3f) / 0.7f).coerceIn(0f, 1f) }
                     .verticalScroll(rememberScrollState(), enabled = expanded && progress > 0.97f).padding(vertical = 8.dp), content = content)
@@ -198,13 +197,15 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
         val frame = pillMenuFrame(source, targetRect, progress)
         frameClip = frame
         radiusPx = (source.height / 2) + (22.dp.toPx() - source.height / 2) * progress
+        val sourceIsCircle = state.sourceShape == ContinuousPillShape && source.width == source.height
+        cornerSmoothing = if (sourceIsCircle) progress else 1f
         val panelWidth = frame.width.roundToInt().coerceAtLeast(1)
         val panelHeight = frame.height.roundToInt().coerceAtLeast(1)
         val dismiss = subcompose("dismiss") {
             Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss).clearAndSetSemantics { })
         }.single().measure(Constraints.fixed(width, height))
         val background = subcompose("glass") {
-            LibraryPillSurface(hazeState, RoundedCornerShape(with(density) { radiusPx.toDp() }),
+            LibraryPillSurface(hazeState, ContinuousRoundedShape(with(density) { radiusPx.toDp() }, cornerSmoothing),
                 Modifier.fillMaxSize(),
                 shadowElevation = (state.sourceElevation.value + (shadowElevation.value - state.sourceElevation.value) * progress).dp,
                 opacity = state.sourceOpacity + (1f - state.sourceOpacity) * progress) { }
@@ -212,7 +213,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
         val sourceIcons = subcompose("sourceIcons") {
             Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = (1 - progress / 0.35f).coerceIn(0f, 1f) }) {
                 val clip = frameClip
-                val path = Path().apply { addRoundRect(RoundRect(clip, CornerRadius(radiusPx))) }
+                val path = continuousRoundedPath(clip, radiusPx, smoothing = cornerSmoothing)
                 clipPath(path) { translate(source.left, source.top) { drawLayer(state.contentLayer) } }
             }
         }.single().measure(Constraints.fixed(width, height))

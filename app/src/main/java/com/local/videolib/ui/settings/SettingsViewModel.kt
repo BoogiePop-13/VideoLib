@@ -36,6 +36,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var seekPreviewEnabled by mutableStateOf(prefs.seekPreviewEnabled)
         private set
 
+    var fineScrubbingEnabled by mutableStateOf(prefs.fineScrubbingEnabled)
+        private set
+
     var pipEnabled by mutableStateOf(prefs.pipEnabled)
         private set
 
@@ -100,6 +103,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun updateSeekPreview(value: Boolean) {
         seekPreviewEnabled = value
         prefs.seekPreviewEnabled = value
+    }
+
+    fun updateFineScrubbing(value: Boolean) {
+        fineScrubbingEnabled = value
+        prefs.fineScrubbingEnabled = value
     }
 
     fun updatePipEnabled(value: Boolean) {

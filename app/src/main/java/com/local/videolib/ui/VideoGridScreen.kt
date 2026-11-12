@@ -1,9 +1,9 @@
 package com.local.videolib.ui
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import com.local.videolib.ui.components.animateGrayColor
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,14 +22,12 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,15 +113,14 @@ private fun VideoCell(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(initialValue = null, item.id, thumbSize) {
-        value = repository.thumbnail(item, sizePx = thumbSize)
-    }
+    val thumb by rememberVideoThumbnail(repository, item, thumbSize)
+    val selectionColor by animateGrayColor(Color(0xFF6B7280).copy(alpha = if (selected) 0.28f else 0f))
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(aspect)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(ContinuousRoundedShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
@@ -143,17 +140,11 @@ private fun VideoCell(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(6.dp)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                .background(Color.Black.copy(alpha = 0.55f), ContinuousRoundedShape(4.dp))
                 .padding(horizontal = 5.dp, vertical = 1.dp),
         )
 
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF6B7280).copy(alpha = 0.28f)),
-            )
-        }
+        Box(Modifier.matchParentSize().background(selectionColor))
 
         // 继续播放进度条
         if (resumeMs > 0L && item.durationMs > 0L) {
@@ -175,39 +166,12 @@ private fun VideoCell(
         }
 
         if (selectionMode) {
-            Box(
+            SelectionCircle(
+                selected = selected,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (selected) {
-                            Color(0xFF6B7280)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                    )
-                    .border(
-                        width = 1.5.dp,
-                        color = if (selected) {
-                            Color(0xFF6B7280)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                        },
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_lucide_check),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
+                    .padding(6.dp),
+            )
         }
     }
 }

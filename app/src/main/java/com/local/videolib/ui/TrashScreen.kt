@@ -1,6 +1,5 @@
 package com.local.videolib.ui
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -13,13 +12,14 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import com.local.videolib.ui.components.animateGrayColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -92,7 +92,7 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
         if (!selecting) Box(Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
             .padding(start = 16.dp, top = 12.dp)) { LibraryBackPill(haze, elevation.dp, onBack) }
 
-        LibraryPillSurface(haze, RoundedCornerShape(22.dp), Modifier.align(Alignment.TopEnd)
+        LibraryPillSurface(haze, ContinuousRoundedShape(22.dp), Modifier.align(Alignment.TopEnd)
             .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 12.dp, end = 16.dp)
             .width(toolbarWidth).height(44.dp), shadowElevation = elevation.dp) {
             Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -100,14 +100,14 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
                 if (selecting) LibrarySelectionTools(allSelected, {
                     selected = if (allSelected) emptySet() else videos.mapTo(HashSet()) { it.uriString }
                 }, ::cancelSelection)
-                else Text("选择", color = Color.Black.copy(alpha = if (videos.isEmpty()) 0.3f else 1f), fontSize = 14.sp,
+                else Text("选择", color = animateGrayColor(Color.Black.copy(alpha = if (videos.isEmpty()) 0.3f else 1f)).value, fontSize = 14.sp,
                     modifier = Modifier.clickable(enabled = videos.isNotEmpty()) { selecting = true }.padding(horizontal = 12.dp, vertical = 10.dp))
             }
         }
         AnimatedVisibility(selecting, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 6 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 6 }) {
-            LibraryPillSurface(haze, RoundedCornerShape(36.dp), Modifier.width(EditPillWidth).height(EditPillHeight)) {
+            LibraryPillSurface(haze, ContinuousRoundedShape(36.dp), Modifier.width(EditPillWidth).height(EditPillHeight)) {
                 val enabled = selected.isNotEmpty() && !manager.busy && manager.systemRequest == null
                 EditPillContent(listOf(
                     EditPillAction("恢复", R.drawable.ic_lucide_reset, enabled) {
@@ -126,10 +126,10 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrashVideoRow(video: VideoItem, repository: VideoRepository, selecting: Boolean, selected: Boolean, onToggle: () -> Unit) {
-    val thumbnail by produceState<Bitmap?>(null, video) { value = repository.thumbnail(video, 300) }
+    val thumbnail by rememberVideoThumbnail(repository, video, 300)
     Row(Modifier.fillMaxWidth().semantics { this.selected = selected }.combinedClickable(onClick = onToggle, onLongClick = onToggle)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(88.dp).height(50.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Box(Modifier.width(88.dp).height(50.dp).clip(ContinuousRoundedShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center) {
             val image = thumbnail
             if (image != null) Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

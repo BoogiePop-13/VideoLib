@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.os.Build
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -68,23 +67,23 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousPillShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.local.videolib.ui.components.GrayButton as Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.local.videolib.ui.components.GrayTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,7 +93,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -134,6 +132,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.painterResource
 import com.local.videolib.R
 import com.local.videolib.ui.components.LibraryPillSelectionColor
+import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.EditPillAction
 import com.local.videolib.ui.components.EditPillContent
@@ -177,7 +176,7 @@ private val HeaderHeight = 64.dp
 private val TopPillIconButton = 36.dp
 private val TopPillWidth = TopPillIconButton * 3 + 8.dp
 private val TopPillHeight = 44.dp
-private val TopPillShape = RoundedCornerShape(22.dp)
+private val TopPillShape = ContinuousRoundedShape(22.dp)
 
 private const val ACCESS_NONE = 0
 private const val ACCESS_PARTIAL = 1
@@ -381,6 +380,8 @@ fun VideoLibraryScreen() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) controller.setLibraryActive(true)
+            if (event == Lifecycle.Event.ON_STOP) controller.setLibraryActive(false)
             if (event == Lifecycle.Event.ON_RESUME) {
                 access = currentAccess()
                 if (access != ACCESS_NONE) controller.load()
@@ -389,7 +390,10 @@ fun VideoLibraryScreen() {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            controller.setLibraryActive(false)
+        }
     }
 
     val pagerState = rememberPagerState(initialPage = tab) { 2 }
@@ -736,7 +740,7 @@ fun VideoLibraryScreen() {
                         )
                         LibraryPillSurface(
                             hazeState = hazeState,
-                            shape = RoundedCornerShape(pillHeight / 2),
+                            shape = ContinuousRoundedShape(pillHeight / 2),
                             modifier = Modifier.align(Alignment.Center).width(pillWidth).height(pillHeight),
                             opacity = pillOpacity,
                             morphState = editMenuMorph, morphExpanded = managementMenuOpen, captureMorphContent = false,
@@ -844,7 +848,7 @@ fun VideoLibraryScreen() {
                                 .align(Alignment.TopCenter)
                                 .padding(top = statusBarTop + HeaderHeight + 20.dp)
                                 .padding(horizontal = 12.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(ContinuousRoundedShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1118,7 +1122,7 @@ private fun PillEntries(
                         .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                         .width(itemWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(ContinuousRoundedShape(22.dp))
                         .background(LibraryPillSelectionColor),
                 )
             }
@@ -1129,12 +1133,19 @@ private fun PillEntries(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 entries.forEach { entry ->
+                    val contentColor by animateGrayColor(Color.Black.copy(alpha = if (entry.enabled) 1f else 0.3f))
                     Box(
                         modifier = Modifier
                             .width(itemWidth)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable(enabled = entry.enabled, role = Role.Button, onClick = entry.onClick),
+                            .clip(ContinuousRoundedShape(22.dp))
+                            .clickable(
+                                enabled = entry.enabled,
+                                interactionSource = null,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = entry.onClick,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(
@@ -1146,7 +1157,7 @@ private fun PillEntries(
                                     painter = painterResource(res),
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
-                                    tint = Color.Black.copy(alpha = if (entry.enabled) 1f else 0.3f),
+                                    tint = contentColor,
                                 )
                             }
                             Text(
@@ -1154,7 +1165,7 @@ private fun PillEntries(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 15.sp,
-                                color = Color.Black.copy(alpha = if (entry.enabled) 1f else 0.3f),
+                                color = contentColor,
                                 fontWeight = if (entry.active) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         }
@@ -1172,27 +1183,33 @@ internal fun SelectionCircle(
     onClick: (() -> Unit)? = null,
 ) {
     val selectedColor = if (subtle) LibraryPillSelectionColor else AccentGray
+    val fillColor by animateGrayColor(
+        if (selected) selectedColor else if (subtle) Color.Transparent else MaterialTheme.colorScheme.surface,
+    )
+    val borderColor by animateGrayColor(
+        if (selected) selectedColor else if (subtle) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+    )
+    val checkAlpha = animateFloatAsState(if (selected) 1f else 0f,
+        tween(180, easing = FastOutSlowInEasing), label = "selectionCheck")
     Box(
         modifier = modifier
             .size(22.dp)
-            .clip(CircleShape)
-            .background(if (selected) selectedColor else if (subtle) Color.Transparent else MaterialTheme.colorScheme.surface)
+            .clip(ContinuousPillShape)
+            .background(fillColor)
             .border(
                 width = 1.5.dp,
-                color = if (selected) selectedColor else if (subtle) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                shape = CircleShape,
+                color = borderColor,
+                shape = ContinuousPillShape,
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            Icon(
+        Icon(
                 painter = painterResource(R.drawable.ic_lucide_check),
                 contentDescription = null,
                 tint = if (subtle) Color.Black else Color.White,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(14.dp).graphicsLayer { alpha = checkAlpha.value },
             )
-        }
     }
 }
 
@@ -1329,16 +1346,15 @@ private fun VideoListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(initialValue = null, item.id) {
-        value = repository.thumbnail(item, sizePx = 300)
-    }
+    val thumb by rememberVideoThumbnail(repository, item, 300)
+    val selectionColor by animateGrayColor(
+        MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.12f else 0f),
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-            )
+            .background(selectionColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1347,7 +1363,7 @@ private fun VideoListRow(
             modifier = Modifier
                 .width(88.dp)
                 .height(50.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(ContinuousRoundedShape(6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             thumb?.let {
@@ -1454,21 +1470,19 @@ private fun FolderCard(
     onLongPress: () -> Unit,
 ) {
     val coverSize = gridThumbPx(columns)
-    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover, coverSize) {
-        value = folder.cover?.let { repository.thumbnail(it, sizePx = coverSize) }
-    }
+    val thumb by rememberVideoThumbnail(repository, folder.cover, coverSize)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(ContinuousRoundedShape(12.dp))
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(ContinuousRoundedShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             if (folder.cover == null) Icon(
@@ -1497,7 +1511,7 @@ private fun FolderCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.55f), ContinuousRoundedShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(text = "已隐藏", color = Color.White, fontSize = 11.sp)
@@ -1570,9 +1584,7 @@ private fun FolderRow(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(initialValue = null, folder.cover) {
-        value = folder.cover?.let { repository.thumbnail(it, sizePx = 300) }
-    }
+    val thumb by rememberVideoThumbnail(repository, folder.cover, 300)
 
     Row(
         modifier = Modifier
@@ -1584,7 +1596,7 @@ private fun FolderRow(
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(ContinuousRoundedShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             if (folder.cover == null) Icon(

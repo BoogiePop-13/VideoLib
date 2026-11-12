@@ -31,14 +31,15 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.local.videolib.ui.components.GrayTextButton as TextButton
 import androidx.compose.runtime.Composable
+import com.local.videolib.ui.components.animateGrayColor
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,7 +63,7 @@ import com.local.videolib.R
 import com.local.videolib.data.SortOption
 
 private val RowMinHeight = 56.dp
-private val CardShape = RoundedCornerShape(28.dp)
+private val CardShape = ContinuousRoundedShape(28.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -163,6 +164,17 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::updateSeekPreview,
                     )
                     RowDivider()
+                    ChoiceSetting(
+                        title = "进度拖动",
+                        subtitle = "左右滑动画面时使用，进度条不受影响",
+                    ) {
+                        Segmented(
+                            options = listOf("标准", "精细"),
+                            selected = if (viewModel.fineScrubbingEnabled) 1 else 0,
+                            onSelect = { viewModel.updateFineScrubbing(it == 1) },
+                        )
+                    }
+                    RowDivider()
                     ActionRow(
                         title = "播放进度",
                         subtitle = if (viewModel.resumeCount == 0) {
@@ -251,7 +263,7 @@ fun SettingsScreen(
     if (confirmClearCache) {
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(22.dp),
+            shape = ContinuousRoundedShape(22.dp),
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { confirmClearCache = false },
@@ -272,7 +284,7 @@ fun SettingsScreen(
     if (confirmClearResume) {
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(22.dp),
+            shape = ContinuousRoundedShape(22.dp),
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { confirmClearResume = false },
@@ -293,7 +305,7 @@ fun SettingsScreen(
     if (showLicenses) {
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(22.dp),
+            shape = ContinuousRoundedShape(22.dp),
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { showLicenses = false },
@@ -368,6 +380,8 @@ internal fun SwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
+    val titleColor by animateGrayColor(MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
+    val subtitleColor by animateGrayColor(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f))
     Row(
         modifier = Modifier.fillMaxWidth()
             .toggleable(value = checked, interactionSource = null, indication = null, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
@@ -376,11 +390,11 @@ internal fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
+            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = titleColor)
             if (subtitle != null) {
                 Text(
                     subtitle, fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
+                    color = subtitleColor,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -428,6 +442,7 @@ private fun ActionRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val actionColor by animateGrayColor(MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.7f else 0.3f))
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -439,7 +454,7 @@ private fun ActionRow(
             }
         }
         TextButton(onClick = onClick, enabled = enabled) {
-            Text(action, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.7f else 0.3f))
+            Text(action, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = actionColor)
         }
     }
 }
@@ -458,15 +473,16 @@ private fun InfoRow(title: String, value: String) {
 @Composable
 private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier = Modifier.fillMaxWidth().clip(ContinuousRoundedShape(12.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         options.forEachIndexed { index, label ->
             val isSelected = index == selected
+            val selectionColor by animateGrayColor(MaterialTheme.colorScheme.onSurface.copy(alpha = if (isSelected) 0.1f else 0f))
             Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (isSelected) 0.1f else 0f))
+                modifier = Modifier.weight(1f).clip(ContinuousRoundedShape(9.dp))
+                    .background(selectionColor)
                     .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(index) })
                     .heightIn(min = 40.dp).padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,

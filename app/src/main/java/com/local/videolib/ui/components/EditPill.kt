@@ -3,11 +3,11 @@ package com.local.videolib.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,12 +46,12 @@ internal fun EditPillContent(
             actions.forEach { action ->
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Column(
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp))
+                        modifier = Modifier.fillMaxSize().clip(ContinuousRoundedShape(28.dp))
                             .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick),
                         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        val tint = Color.Black.copy(alpha = if (action.enabled || action.loading) 1f else 0.3f)
+                        val tint by animateGrayColor(Color.Black.copy(alpha = if (action.enabled || action.loading) 1f else 0.3f))
                         if (action.loading) CircularProgressIndicator(Modifier.size(22.dp), color = tint, strokeWidth = 2.dp)
                         else Icon(painterResource(action.icon), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                         Text(action.label, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,

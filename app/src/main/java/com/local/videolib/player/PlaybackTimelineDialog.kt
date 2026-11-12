@@ -5,13 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousPillShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
 import com.local.videolib.ui.components.LibraryPillSelectionColor
+import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.MediaPanelDialog
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.rememberPillMenuMorphState
@@ -77,14 +79,15 @@ internal fun PlaybackTimelineDialog(
     val currentChapter = visibleChapters.lastOrNull { it.positionMs <= positionMs }
     val currentMark = visibleMarks.lastOrNull { it.positionMs <= positionMs }
     val canAdd = seekable && durationMs > 0 && mediaKey.isNotBlank() && !loadingMarks && !saving && marks.size < 2000
+    val addMarkColor by animateGrayColor(Color.Black.copy(alpha = if (canAdd) 1f else 0.4f))
 
     MediaPanelDialog("章节与标记", onDismiss, hazeState) {
-        Surface(Modifier.fillMaxWidth().clip(CircleShape).clickable(enabled = canAdd) {
+        Surface(Modifier.fillMaxWidth().clip(ContinuousPillShape).clickable(enabled = canAdd) {
             val position = currentPosition().coerceIn(0, durationMs)
             val message = if (marks.any { it.positionMs / 1000 == position / 1000 }) "该位置已有标记" else "已添加标记"
             save(message) { memory.add(mediaKey, position) }
-        }, shape = CircleShape, color = LibraryPillSelectionColor) {
-            Text("在 ${formatTime(positionMs)} 添加标记", color = Color.Black.copy(alpha = if (canAdd) 1f else 0.4f),
+        }, shape = ContinuousPillShape, color = LibraryPillSelectionColor) {
+            Text("在 ${formatTime(positionMs)} 添加标记", color = addMarkColor,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
         }
         if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
@@ -109,7 +112,7 @@ internal fun PlaybackTimelineDialog(
                 if (editing == mark.id) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(editTitle, { editTitle = it.take(200) }, singleLine = true,
-                            label = { Text("标记名称") }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp), enabled = !saving)
+                            label = { Text("标记名称") }, modifier = Modifier.weight(1f), shape = ContinuousRoundedShape(18.dp), enabled = !saving)
                         IconButton(enabled = !saving && editTitle.isNotBlank(), onClick = { save { memory.rename(mediaKey, mark.id, editTitle) } }) {
                             Icon(Icons.Default.Check, "保存名称", tint = Color.Black)
                         }
@@ -118,7 +121,7 @@ internal fun PlaybackTimelineDialog(
                 } else TimelineRow(mark.title, mark.positionMs, mark.id == currentMark?.id, seekable, { onSeek(mark.positionMs) }) {
                     val markMenuMorph = rememberPillMenuMorphState()
                     Box {
-                        LibraryPillSurface(hazeState, CircleShape, Modifier.size(40.dp), shadowElevation = 0.dp,
+                        LibraryPillSurface(hazeState, ContinuousPillShape, Modifier.size(40.dp), shadowElevation = 0.dp,
                             morphState = markMenuMorph, morphExpanded = menu == mark.id) {
                             IconButton(enabled = !saving, onClick = { menu = mark.id }, modifier = Modifier.fillMaxSize()) { Icon(Icons.Default.MoreVert, "标记操作", tint = Color.Black) }
                         }
@@ -141,12 +144,15 @@ private fun TimelineHeading(title: String) {
 
 @Composable
 private fun TimelineRow(title: String, position: Long, selected: Boolean, enabled: Boolean, onClick: () -> Unit, action: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-        .background(if (selected) LibraryPillSelectionColor else Color.Transparent)
+    val selectionColor by animateGrayColor(LibraryPillSelectionColor.copy(alpha = if (selected) LibraryPillSelectionColor.alpha else 0f))
+    val timeColor by animateGrayColor(Color.Black.copy(alpha = if (enabled) 0.65f else 0.35f))
+    val titleColor by animateGrayColor(Color.Black.copy(alpha = if (enabled) 1f else 0.4f))
+    Row(Modifier.fillMaxWidth().clip(ContinuousRoundedShape(20.dp))
+        .background(selectionColor)
         .clickable(enabled = enabled, onClick = onClick).padding(start = 14.dp, end = 4.dp).heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(formatTime(position), style = MaterialTheme.typography.labelLarge, color = Color.Black.copy(alpha = if (enabled) 0.65f else 0.35f))
-        Text(title, color = Color.Black.copy(alpha = if (enabled) 1f else 0.4f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(formatTime(position), style = MaterialTheme.typography.labelLarge, color = timeColor)
+        Text(title, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         action()
     }
 }

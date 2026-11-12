@@ -2,6 +2,8 @@ package com.local.videolib.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -26,10 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,7 +63,7 @@ internal fun LibraryDropdownMenu(
         PillMenuMorphPopup(morphState, expanded, onDismissRequest, hazeState, aboveAnchor, shadowElevation, content)
         return
     }
-    val shape = RoundedCornerShape(MenuCornerRadius)
+    val shape = ContinuousRoundedShape(MenuCornerRadius)
     val background = if (hazeState != null) {
         // Material3 的 modifier 包含完整菜单内容；前景绘制在 Haze 模糊之后。
         Modifier
@@ -138,35 +137,42 @@ internal fun LibraryDropdownMenuItem(
 ) {
     val actionDispatcher = LocalPillMenuAction.current
     val inputEnabled = LocalPillMenuInputEnabled.current
+    val interactions = remember { MutableInteractionSource() }
+    val selectionColor = animateGrayColor(
+        LibraryPillSelectionColor.copy(alpha = if (pillStyle && selected) LibraryPillSelectionColor.alpha else 0f),
+    )
+    val textColor by animateGrayColor(when {
+        contentColor != Color.Unspecified -> contentColor
+        pillStyle -> Color.Black.copy(alpha = if (enabled) 1f else 0.3f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    })
+    val feedbackColor = if (pillStyle) Color.Black else MaterialTheme.colorScheme.onSurface
     DropdownMenuItem(
         enabled = enabled && inputEnabled,
-        modifier = Modifier.height(44.dp).then(
-            if (pillStyle && selected) {
-                Modifier.drawBehind {
-                    // 与菜单上下 8dp 留白等距内缩，内外圆角保持同心。
-                    val inset = MenuContentInset.toPx()
-                    val radius = (MenuCornerRadius - MenuContentInset).toPx()
-                    drawRoundRect(
-                        color = LibraryPillSelectionColor,
-                        topLeft = Offset(inset, 0f),
-                        size = Size(size.width - inset * 2, size.height),
-                        cornerRadius = CornerRadius(radius, radius),
-                    )
+        interactionSource = interactions,
+        modifier = Modifier.height(44.dp)
+            .indication(interactions, GrayIndication(
+                color = feedbackColor,
+                shape = ContinuousRoundedShape(MenuCornerRadius - MenuContentInset),
+                horizontalInset = MenuContentInset,
+            ))
+            .drawWithCache {
+                val inset = MenuContentInset.toPx()
+                val selectionPath = continuousRoundedPath(
+                    Rect(inset, 0f, size.width - inset, size.height),
+                    (MenuCornerRadius - MenuContentInset).toPx(),
+                )
+                onDrawBehind {
+                    val color = selectionColor.value
+                    if (color.alpha > 0f) drawPath(selectionPath, color)
                 }
-            } else {
-                Modifier
             },
-        ),
         contentPadding = PaddingValues(horizontal = 18.dp),
         text = {
             Text(
                 text = text,
-                color = when {
-                    contentColor != Color.Unspecified -> contentColor
-                    pillStyle -> Color.Black.copy(alpha = if (enabled) 1f else 0.3f)
-                    selected -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
+                color = textColor,
             )
         },
         onClick = { if (actionDispatcher != null) actionDispatcher(onClick) else onClick() },

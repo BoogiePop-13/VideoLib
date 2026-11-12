@@ -1,11 +1,13 @@
 package com.local.videolib.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,7 @@ internal fun LibraryPillSurface(
     if (morphState != null) SideEffect {
         morphState.sourceElevation = shadowElevation
         morphState.sourceOpacity = opacity
+        morphState.sourceShape = shape
     }
     // 阴影用颜色 alpha 同步淡出；降低 elevation 会留下突然变深的贴地阴影。
     Surface(
@@ -76,9 +79,11 @@ internal fun LibraryPillSurface(
                     .matchParentSize()
                     .background(LibraryPillBackgroundColor.copy(alpha = LibraryPillBackgroundColor.alpha * opacity)),
             )
-            if (morphState != null && captureMorphContent) {
-                Box(Modifier.matchParentSize().capturePillMenuContent(morphState), content = content)
-            } else content()
+            CompositionLocalProvider(LocalIndication provides GrayIndication(Color.Black)) {
+                if (morphState != null && captureMorphContent) {
+                    Box(Modifier.matchParentSize().capturePillMenuContent(morphState), content = content)
+                } else content()
+            }
         }
     }
 }

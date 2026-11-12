@@ -38,7 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
+import com.local.videolib.ui.components.ContinuousPillShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +74,9 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.data.VideoItem
 import com.local.videolib.R
@@ -84,6 +87,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import com.local.videolib.ui.theme.VideoLibTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -105,8 +110,10 @@ class PlayerActivity : ComponentActivity() {
     private var exitReason = PlaybackExitReason.HOME
     private var mediaKey by mutableStateOf("")
     private var pipEnabled by mutableStateOf(false)
+    private var playerControlsVisible = false
     private var longPressSpeedEnabled by mutableStateOf(true)
     private var seekPreviewEnabled by mutableStateOf(true)
+    private var fineScrubbingEnabled by mutableStateOf(false)
     private var subtitleImporting by mutableStateOf(false)
     private var pickingSubtitle = false
     private var resumeAfterSubtitlePicker = false
@@ -145,6 +152,7 @@ class PlayerActivity : ComponentActivity() {
         }
         prefs = PrefsStore(applicationContext)
         seekPreviewEnabled = prefs.seekPreviewEnabled
+        fineScrubbingEnabled = prefs.fineScrubbingEnabled
         pendingOpen = intent.takeIf { it.hasExtra(EXTRA_URI) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = leavePlayer()
@@ -152,7 +160,7 @@ class PlayerActivity : ComponentActivity() {
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        hidePlayerStatusBar()
+        updatePlayerStatusBar()
 
         PipActions.onRewind = {
             player?.seekBack()
@@ -176,6 +184,8 @@ class PlayerActivity : ComponentActivity() {
                             initialSpeed = controller.playbackParameters.speed,
                             longPressSpeedEnabled = longPressSpeedEnabled,
                             seekPreviewEnabled = seekPreviewEnabled,
+                            fineScrubbingEnabled = fineScrubbingEnabled,
+                            onControlsVisibilityChanged = ::onPlayerControlsVisibilityChanged,
                             onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
                             onRotate = { rotate() },
                             miniMode = pipMode,
@@ -219,24 +229,31 @@ class PlayerActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun hidePlayerStatusBar() {
+    private fun onPlayerControlsVisibilityChanged(visible: Boolean) {
+        if (playerControlsVisible == visible) return
+        playerControlsVisible = visible
+        updatePlayerStatusBar()
+    }
+
+    private fun updatePlayerStatusBar() {
         if (isFinishing || isDestroyed || isInPictureInPictureMode) return
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
-            hide(WindowInsetsCompat.Type.statusBars())
+            if (playerControlsVisible) show(WindowInsetsCompat.Type.statusBars())
+            else hide(WindowInsetsCompat.Type.statusBars())
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hidePlayerStatusBar()
+        if (hasFocus) updatePlayerStatusBar()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (activityVisible) hidePlayerStatusBar()
+        if (activityVisible) updatePlayerStatusBar()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -335,10 +352,11 @@ class PlayerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!isInPictureInPictureMode) pipEntryPending = false
-        hidePlayerStatusBar()
+        updatePlayerStatusBar()
         pipEnabled = prefs.pipEnabled
         longPressSpeedEnabled = prefs.longPressSpeedEnabled
         seekPreviewEnabled = prefs.seekPreviewEnabled
+        fineScrubbingEnabled = prefs.fineScrubbingEnabled
         resumeAfterSubtitlePicker()
     }
 
@@ -461,7 +479,7 @@ class PlayerActivity : ComponentActivity() {
         pipMode = isInPictureInPictureMode
         if (isInPictureInPictureMode) updatePipActions() else {
             lastPipActionsPlaying = null
-            hidePlayerStatusBar()
+            updatePlayerStatusBar()
         }
     }
 
@@ -525,6 +543,8 @@ private fun PlayerScreen(
     initialSpeed: Float,
     longPressSpeedEnabled: Boolean,
     seekPreviewEnabled: Boolean,
+    fineScrubbingEnabled: Boolean,
+    onControlsVisibilityChanged: (Boolean) -> Unit,
     miniMode: Boolean = false,
     onSpeedChanged: (Float) -> Unit,
     onRotate: () -> Unit,
@@ -536,6 +556,7 @@ private fun PlayerScreen(
     onSubtitleDelay: (Int, (Boolean) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val hazeState = remember { HazeState() }
     val memory = remember { PlaybackMemoryStore(context) }
     val currentKey = player.currentMediaItem?.mediaId.orEmpty()
@@ -555,10 +576,10 @@ private fun PlayerScreen(
         chaptersLoading = false
     }
 
-    var duration by remember { mutableLongStateOf(0L) }
+    var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
     val progressTicks = remember(chapters, marks, duration) { timelineTicks(chapters, marks, duration) }
-    var position by remember { mutableLongStateOf(0L) }
-    var playing by remember { mutableStateOf(true) }
+    var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
+    var playing by remember(player) { mutableStateOf(player.isPlaying) }
     var pausedOrEnded by remember { mutableStateOf(!player.playWhenReady || player.playbackState == Player.STATE_ENDED) }
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
@@ -572,13 +593,34 @@ private fun PlayerScreen(
     var boosting by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableStateOf(memory.preference(currentKey).resizeMode) }
     var scrubbing by remember { mutableStateOf(false) }
-    LaunchedEffect(preview, duration > 0) { if (duration > 0) preview?.warm(duration, player.currentPosition) }
-    LaunchedEffect(preview, scrubbing) { if (!scrubbing) preview?.deactivate() }
+    LaunchedEffect(preview, lifecycleOwner, miniMode, duration > 0) {
+        val repository = preview ?: return@LaunchedEffect
+        repository.setActive(false)
+        if (miniMode) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            repository.setActive(true)
+            if (duration > 0) repository.warm(duration, player.currentPosition)
+            try { awaitCancellation() } finally { repository.setActive(false) }
+        }
+    }
+    DisposableEffect(preview, scrubbing) {
+        onDispose { if (scrubbing) preview?.deactivate() }
+    }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var hint by remember { mutableStateOf<String?>(null) }
 
+    val showControls = !miniMode && (controlsVisible || pausedOrEnded) &&
+        !detailsVisible && !timelineVisible && !tracksVisible
+    LaunchedEffect(showControls) { onControlsVisibilityChanged(showControls) }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                duration = player.duration.coerceAtLeast(0L)
+                if (!scrubbing) position = player.currentPosition
+                playing = player.isPlaying
+                pausedOrEnded = !player.playWhenReady || player.playbackState == Player.STATE_ENDED
+            }
             override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
                 if (!boosting) speed = parameters.speed
             }
@@ -587,13 +629,15 @@ private fun PlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(player) {
-        while (true) {
+    LaunchedEffect(player, lifecycleOwner, showControls, timelineVisible, scrubbing, playing, miniMode) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             duration = player.duration.coerceAtLeast(0L)
             if (!scrubbing) position = player.currentPosition
-            playing = player.isPlaying
-            pausedOrEnded = !player.playWhenReady || player.playbackState == Player.STATE_ENDED
-            delay(250)
+            if (!playing || scrubbing || miniMode || !(showControls || timelineVisible)) return@repeatOnLifecycle
+            while (isActive) {
+                position = player.currentPosition
+                delay(250)
+            }
         }
     }
 
@@ -621,6 +665,10 @@ private fun PlayerScreen(
     }
 
     fun toggleControls() {
+        if (!controlsVisible) {
+            duration = player.duration.coerceAtLeast(0L)
+            if (!scrubbing) position = player.currentPosition
+        }
         controlsVisible = !controlsVisible
     }
 
@@ -749,16 +797,16 @@ private fun PlayerScreen(
                         } else null,
                     )
                 }
-                .pointerInput(locked, duration) {
+                .pointerInput(locked, duration, fineScrubbingEnabled) {
                     if (locked) return@pointerInput
-                    var baseFraction = 0f
+                    var basePosition = 0L
                     var dragTotal = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
                             if (duration > 0) {
-                                baseFraction = player.currentPosition.toFloat() / duration
+                                basePosition = player.currentPosition.coerceIn(0, duration)
                                 dragTotal = 0f
-                                scrubFraction = baseFraction
+                                scrubFraction = (basePosition.toDouble() / duration).toFloat()
                                 scrubbing = true
                             }
                         },
@@ -772,8 +820,11 @@ private fun PlayerScreen(
                     ) { _, dragAmount ->
                         if (duration > 0) {
                             dragTotal += dragAmount
-                            scrubFraction =
-                                (baseFraction + dragTotal / size.width * 1.2f).coerceIn(0f, 1f)
+                            val target = screenScrubPosition(
+                                basePosition, dragTotal, size.width.toFloat(), duration,
+                                fineScrubbing = fineScrubbingEnabled,
+                            )
+                            scrubFraction = (target.toDouble() / duration).toFloat()
                         }
                     }
                 }
@@ -835,7 +886,7 @@ private fun PlayerScreen(
 
         AnimatedVisibility(
             // A seek can briefly buffer without pausing; buffering must not reveal the controls.
-            visible = (controlsVisible || pausedOrEnded) && !detailsVisible && !timelineVisible && !tracksVisible,
+            visible = showControls,
             enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f))) {
@@ -866,7 +917,7 @@ private fun PlayerScreen(
 
 @Composable
 internal fun PlayerHintPill(hazeState: HazeState, text: String, modifier: Modifier = Modifier) {
-    LibraryPillSurface(hazeState, CircleShape, modifier.width(IntrinsicSize.Max).height(IntrinsicSize.Min)) {
+    LibraryPillSurface(hazeState, ContinuousPillShape, modifier.width(IntrinsicSize.Max).height(IntrinsicSize.Min)) {
         Text(text, color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
     }

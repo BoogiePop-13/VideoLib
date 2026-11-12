@@ -21,13 +21,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.local.videolib.ui.components.ContinuousRoundedShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
+import com.local.videolib.ui.components.GrayButton as Button
+import com.local.videolib.ui.components.GrayTextButton as TextButton
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +58,8 @@ import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.PillMenuMorphState
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
 import com.local.videolib.ui.components.LibraryPillSelectionColor
+import com.local.videolib.ui.components.animateGrayColor
+import com.local.videolib.ui.components.GrayIndication
 import com.local.videolib.ui.components.LibraryPillBackgroundColor
 import com.local.videolib.ui.components.LibraryPillHazeStyle
 import dev.chrisbanes.haze.HazeState
@@ -248,15 +253,20 @@ private fun DestinationForm(
                                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
                                         contentPadding = PaddingValues(vertical = 4.dp), userScrollEnabled = active) {
                                         items(destinations, key = { it.volume + ":" + it.path }) { destination ->
-                                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                                .background(if (selected == destination) LibraryPillSelectionColor else Color.Transparent)
-                                                .clickable(enabled = active) { onSelect(destination); choosing = false }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            val selectionColor by animateGrayColor(
+                                                LibraryPillSelectionColor.copy(alpha = if (selected == destination) LibraryPillSelectionColor.alpha else 0f),
+                                            )
+                                            val checkColor by animateGrayColor(Color.Black.copy(alpha = if (selected == destination) 1f else 0f))
+                                            Row(Modifier.fillMaxWidth().clip(ContinuousRoundedShape(12.dp))
+                                                .background(selectionColor)
+                                                .clickable(enabled = active, interactionSource = null, indication = GrayIndication()) { onSelect(destination); choosing = false }.padding(horizontal = 12.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
                                                     Text(destination.path, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     if (destination.volume != MediaStore.VOLUME_EXTERNAL_PRIMARY) Text(destination.volume, style = MaterialTheme.typography.bodySmall)
                                                 }
-                                                if (selected == destination) Icon(painterResource(R.drawable.ic_lucide_check), "已选择", Modifier.size(18.dp), tint = Color.Black)
+                                                Icon(painterResource(R.drawable.ic_lucide_check), if (selected == destination) "已选择" else null,
+                                                    Modifier.size(18.dp), tint = checkColor)
                                             }
                                         }
                                     }
@@ -264,8 +274,8 @@ private fun DestinationForm(
                                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), enabled = active), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         content(active)
                                     }
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LibraryPillSelectionColor)
-                                        .clickable(enabled = active) { choosing = true; focus.clearFocus(); keyboard?.hide() }.padding(12.dp),
+                                    Row(Modifier.fillMaxWidth().clip(ContinuousRoundedShape(16.dp)).background(LibraryPillSelectionColor)
+                                        .clickable(enabled = active, interactionSource = null, indication = GrayIndication()) { choosing = true; focus.clearFocus(); keyboard?.hide() }.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Icon(painterResource(R.drawable.ic_lucide_folder), null, Modifier.size(22.dp), tint = Color.Black)
                                         Column(Modifier.weight(1f)) {
@@ -292,7 +302,7 @@ private fun DestinationForm(
 private fun FormActions(dismiss: () -> Unit, label: String, enabled: Boolean, confirm: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = dismiss, colors = ButtonDefaults.textButtonColors(contentColor = Color.Black)) { Text("取消") }
-        Button(onClick = confirm, enabled = enabled, shape = RoundedCornerShape(22.dp),
+        Button(onClick = confirm, enabled = enabled, shape = ContinuousRoundedShape(22.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)) { Text(label) }
     }
 }
@@ -329,7 +339,7 @@ private fun CreateFolderDialog(folders: List<FolderItem>, parentFolder: FolderIt
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(name, { name = it }, label = { Text("文件夹名称") }, placeholder = { Text("例如：旅行视频") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focusRequester),
-            shape = RoundedCornerShape(16.dp), singleLine = true, isError = error != null, enabled = active,
+            shape = ContinuousRoundedShape(16.dp), singleLine = true, isError = error != null, enabled = active,
             supportingText = if (error != null) { { Text(error) } } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Black.copy(alpha = 0.5f), focusedLabelColor = Color.Black, cursorColor = Color.Black),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
@@ -351,7 +361,7 @@ private fun DestinationDialog(
         actions = { active -> FormActions(dismiss, actionLabel, error == null && active) { submit() } }) { active ->
         Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(name, { name = it }, label = { Text("新建子文件夹（可选）") }, placeholder = { Text("留空则使用所选位置") },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(16.dp), singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = ContinuousRoundedShape(16.dp), singleLine = true,
             isError = error != null, enabled = active, supportingText = if (error != null) { { Text(error) } } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Black.copy(alpha = 0.5f), focusedLabelColor = Color.Black, cursorColor = Color.Black),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),

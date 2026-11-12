@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import com.local.videolib.ui.components.ContinuousPillShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Lock
@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.*
+import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.LibraryPillSelectionColor
+import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.rememberPillMenuMorphState
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
@@ -78,6 +80,7 @@ internal fun PlayerControls(
     SideEffect { onPopupVisible(menu != null) }
     DisposableEffect(Unit) { onDispose { onPopupVisible(false) } }
     val foreground = Color.Black
+    val pipTint by animateGrayColor(foreground.copy(alpha = if (pipEnabled) 1f else 0.3f))
     val videoForeground = Color.White
     val fraction = if (duration > 0) (position.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
 
@@ -88,11 +91,11 @@ internal fun PlayerControls(
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
             .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(title, modifier = Modifier.weight(1f), color = videoForeground,
+            Text(title, modifier = Modifier.weight(1f).offset(y = (-16).dp), color = videoForeground,
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!locked) Box(Modifier.width(104.dp).height(48.dp), contentAlignment = Alignment.Center) {
-                LibraryPillSurface(hazeState, CircleShape, Modifier.fillMaxWidth().height(44.dp), morphState = moreMorph, morphExpanded = menu == "more") {
+            if (!locked) Box(Modifier.offset(y = (-8).dp).width(104.dp).height(48.dp), contentAlignment = Alignment.Center) {
+                LibraryPillSurface(hazeState, ContinuousPillShape, Modifier.fillMaxWidth().height(44.dp), morphState = moreMorph, morphExpanded = menu == "more") {
                 Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onAudio) {
                     Icon(painterResource(R.drawable.ic_lucide_headphones), "音频播放", tint = foreground, modifier = Modifier.size(23.dp))
@@ -110,7 +113,7 @@ internal fun PlayerControls(
             }
         }
 
-        Box(Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape)
+        Box(Modifier.align(Alignment.Center).size(64.dp).clip(ContinuousPillShape)
             .background(Color.Black.copy(alpha = 0.25f))
             .combinedClickable(enabled = !locked, role = Role.Button, onClick = onPlayPause, onDoubleClick = onPlayPause),
             contentAlignment = Alignment.Center) {
@@ -130,11 +133,11 @@ internal fun PlayerControls(
             progress = {
                 Slider(value = fraction, enabled = duration > 0, onValueChange = onScrub, onValueChangeFinished = onScrubFinished,
                     modifier = Modifier.fillMaxSize(),
-                    thumb = { Box(Modifier.size(20.dp).background(videoForeground, CircleShape)) },
+                    thumb = { Box(Modifier.size(20.dp).background(videoForeground, ContinuousPillShape)) },
                     track = { state ->
                         Box(Modifier.fillMaxWidth().height(4.dp)) {
-                            Box(Modifier.fillMaxSize().clip(CircleShape).background(videoForeground.copy(alpha = 0.35f)))
-                            Box(Modifier.fillMaxWidth(state.coercedValueAsFraction).height(4.dp).clip(CircleShape).background(videoForeground))
+                            Box(Modifier.fillMaxSize().clip(ContinuousPillShape).background(videoForeground.copy(alpha = 0.35f)))
+                            Box(Modifier.fillMaxWidth(state.coercedValueAsFraction).height(4.dp).clip(ContinuousPillShape).background(videoForeground))
                             Canvas(Modifier.matchParentSize()) {
                                 compactTimelineTicks(ticks, size.width / density).forEach { tick ->
                                     val point = Offset(tick.fraction * size.width, size.height / 2)
@@ -155,7 +158,8 @@ internal fun PlayerControls(
             controls = {
                 Box(Modifier.offset(y = if (landscape) 4.dp else 0.dp).widthIn(max = 420.dp).fillMaxWidth(if (locked) 0.25f else if (narrow) 1f else 0.94f).height(56.dp),
                     contentAlignment = Alignment.Center) {
-                    LibraryPillSurface(hazeState, CircleShape, Modifier.fillMaxWidth().height(52.dp)) { }
+                    LibraryPillSurface(hazeState, ContinuousPillShape, Modifier.fillMaxWidth().height(52.dp)) { }
+                    CompositionLocalProvider(LocalContentColor provides foreground) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     if (locked) {
@@ -174,12 +178,12 @@ internal fun PlayerControls(
                             }
                         }
                         IconButton(onClick = onPip, enabled = pipEnabled) {
-                            Icon(painterResource(R.drawable.ic_lucide_pip), "小窗播放", tint = foreground.copy(alpha = if (pipEnabled) 1f else 0.3f), modifier = Modifier.size(23.dp))
+                            Icon(painterResource(R.drawable.ic_lucide_pip), "小窗播放", tint = pipTint, modifier = Modifier.size(23.dp))
                         }
                         Box {
                             IconButton(onClick = { menu = "speed" }, modifier = Modifier.semantics { contentDescription = "倍数 ${formatPlayerSpeed(speed)}" }) {
                                 Text(formatPlayerSpeed(speed), color = foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.clip(CircleShape).background(LibraryPillSelectionColor).padding(horizontal = 7.dp, vertical = 6.dp))
+                                    modifier = Modifier.clip(ContinuousPillShape).background(LibraryPillSelectionColor).padding(horizontal = 7.dp, vertical = 6.dp))
                             }
                             PlayerPopup(hazeState, menu == "speed", { menu = null }, above = true) {
                                 listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
@@ -191,6 +195,7 @@ internal fun PlayerControls(
                         }
                         IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "旋转", tint = foreground) }
                         IconButton(onClick = { onLock(true) }) { Icon(Icons.Default.Lock, "锁定", tint = foreground) }
+                    }
                     }
                     }
                 }
