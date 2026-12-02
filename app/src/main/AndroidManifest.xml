@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <queries>
         <package android:name="com.sec.android.app.vepreload" />
+        <package android:name="com.samsung.android.video" />
     </queries>
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -11,9 +13,7 @@
 
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application
         android:allowBackup="true"
@@ -26,12 +26,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.VideoLib">
 
+        <meta-data android:name="theming-meta" android:value="videolib_oneui_theme" />
+
         <activity
             android:name=".MainActivity"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
-            android:theme="@style/Theme.VideoLib">
+            android:theme="@style/Theme.VideoLib.Library">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -42,13 +44,13 @@
             android:name=".ui.TrashActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
-            android:theme="@style/Theme.VideoLib" />
+            android:theme="@style/Theme.VideoLib.Library" />
 
         <activity
             android:name=".ui.settings.SettingsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:theme="@style/Theme.VideoLib" />
+            android:theme="@style/Theme.VideoLib.Settings" />
 
         <receiver
             android:name=".player.PipActionReceiver"
@@ -56,9 +58,9 @@
 
         <activity
             android:name=".ui.settings.BackgroundPlaybackSettingsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:theme="@style/Theme.VideoLib" />
+            android:theme="@style/Theme.VideoLib.Settings" />
 
         <service
             android:name=".player.PlaybackService"

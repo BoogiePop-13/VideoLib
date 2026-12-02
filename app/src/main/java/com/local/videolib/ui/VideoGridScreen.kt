@@ -114,7 +114,7 @@ private fun VideoCell(
     onLongClick: () -> Unit,
 ) {
     val thumb by rememberVideoThumbnail(repository, item, thumbSize)
-    val selectionColor by animateGrayColor(Color(0xFF6B7280).copy(alpha = if (selected) 0.28f else 0f))
+    val selectionColor by animateGrayColor(MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.28f else 0f))
 
     Box(
         modifier = Modifier
@@ -160,7 +160,7 @@ private fun VideoCell(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(fraction)
-                        .background(Color.White),
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }

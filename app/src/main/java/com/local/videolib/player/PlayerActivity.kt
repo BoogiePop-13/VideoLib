@@ -109,7 +109,6 @@ class PlayerActivity : ComponentActivity() {
     private var audioOnlyRequested = false
     private var exitReason = PlaybackExitReason.HOME
     private var mediaKey by mutableStateOf("")
-    private var pipEnabled by mutableStateOf(false)
     private var playerControlsVisible = false
     private var longPressSpeedEnabled by mutableStateOf(true)
     private var seekPreviewEnabled by mutableStateOf(true)
@@ -189,8 +188,7 @@ class PlayerActivity : ComponentActivity() {
                             onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
                             onRotate = { rotate() },
                             miniMode = pipMode,
-                            pipEnabled = pipEnabled,
-                            onEnterPip = { enterPipMode() },
+                            onEnterPip = ::enterPipMode,
                             onAudioOnly = { enterAudioMode() },
                             subtitleImporting = subtitleImporting,
                             onImportSubtitle = { pickSubtitle() },
@@ -353,7 +351,6 @@ class PlayerActivity : ComponentActivity() {
         super.onResume()
         if (!isInPictureInPictureMode) pipEntryPending = false
         updatePlayerStatusBar()
-        pipEnabled = prefs.pipEnabled
         longPressSpeedEnabled = prefs.longPressSpeedEnabled
         seekPreviewEnabled = prefs.seekPreviewEnabled
         fineScrubbingEnabled = prefs.fineScrubbingEnabled
@@ -424,12 +421,12 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         if (PlaybackPolicy.onLeave(
                 p.playWhenReady && p.playbackState != Player.STATE_ENDED,
-                prefs.backgroundPlaybackOptions, reason, audioOnlyRequested, prefs.pipEnabled,
+                prefs.backgroundPlaybackOptions, reason, audioOnlyRequested, prefs.autoPipEnabled,
             ) == BackgroundAction.PICTURE_IN_PICTURE
         ) enterPipMode()
     }
 
-    /** 小窗参数：autoEnter 让系统接管返回桌面的过渡，避免多一次启动动画 */
+    /** Parameters shared by manual entry and automatic entry on leaving for Home. */
     private fun pipEntryParams(playing: Boolean): PictureInPictureParams {
         val size = player?.videoSize
         val ratio = if (size != null && size.width > 0 && size.height > 0) {
@@ -525,6 +522,10 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra(EXTRA_EXTERNAL, true)
 
         fun start(context: Context, item: VideoItem) {
+            if (PrefsStore(context).useSamsungVideoPlayer) {
+                SamsungVideoPlayer.open(context, item.uri, item.mimeType)
+                return
+            }
             context.startActivity(
                 Intent(context, PlayerActivity::class.java)
                     .putExtra(EXTRA_URI, item.uri.toString())
@@ -548,8 +549,7 @@ private fun PlayerScreen(
     miniMode: Boolean = false,
     onSpeedChanged: (Float) -> Unit,
     onRotate: () -> Unit,
-    pipEnabled: Boolean = false,
-    onEnterPip: () -> Unit = {},
+    onEnterPip: () -> Unit,
     onAudioOnly: () -> Unit = {},
     subtitleImporting: Boolean = false,
     onImportSubtitle: () -> Unit,
@@ -898,7 +898,7 @@ private fun PlayerScreen(
                     ticks = progressTicks,
                     scrubbing = scrubbing, preview = preview,
                     ended = player.playbackState == Player.STATE_ENDED, locked = locked,
-                    speed = if (boosting) 2f else speed, resizeMode = resizeMode, pipEnabled = pipEnabled,
+                    speed = if (boosting) 2f else speed, resizeMode = resizeMode,
                     onPlayPause = ::togglePlayback,
                     onScrub = { value -> scrubbing = true; scrubFraction = value; controlsVisible = true },
                     onScrubFinished = { if (scrubbing) seekToFraction(scrubFraction); scrubbing = false },

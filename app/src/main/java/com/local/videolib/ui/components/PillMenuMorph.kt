@@ -20,12 +20,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInWindow
@@ -53,6 +55,8 @@ internal class PillMenuMorphState(val contentLayer: GraphicsLayer) {
     var sourceElevation by mutableStateOf(0.dp)
     var sourceOpacity by mutableFloatStateOf(1f)
     internal var sourceShape: Shape by mutableStateOf(ContinuousPillShape)
+    internal var sourceBackgroundColor: Color by mutableStateOf(LibraryPillBackgroundColor)
+    internal var sourceBlurOpacity by mutableFloatStateOf(1f)
     internal var afterClose: (() -> Unit)? = null
 }
 
@@ -205,10 +209,19 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
             Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss).clearAndSetSemantics { })
         }.single().measure(Constraints.fixed(width, height))
         val background = subcompose("glass") {
+            val sourceColor = state.sourceBackgroundColor
+            val color = when {
+                progress <= 0f || sourceColor == LibraryPillBackgroundColor -> sourceColor
+                progress >= 1f -> LibraryPillBackgroundColor
+                else -> lerp(sourceColor, LibraryPillBackgroundColor, progress)
+            }
             LibraryPillSurface(hazeState, ContinuousRoundedShape(with(density) { radiusPx.toDp() }, cornerSmoothing),
                 Modifier.fillMaxSize(),
                 shadowElevation = (state.sourceElevation.value + (shadowElevation.value - state.sourceElevation.value) * progress).dp,
-                opacity = state.sourceOpacity + (1f - state.sourceOpacity) * progress) { }
+                opacity = state.sourceOpacity + (1f - state.sourceOpacity) * progress,
+                backgroundColor = color,
+                blurOpacity = state.sourceBlurOpacity + (1f - state.sourceBlurOpacity) * progress,
+            ) { }
         }.single().measure(Constraints.fixed(panelWidth, panelHeight))
         val sourceIcons = subcompose("sourceIcons") {
             Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = (1 - progress / 0.35f).coerceIn(0f, 1f) }) {

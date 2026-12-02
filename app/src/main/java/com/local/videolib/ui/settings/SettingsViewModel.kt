@@ -19,6 +19,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val prefs = PrefsStore(application)
     private val repository = VideoRepository.getInstance(application)
 
+    val monetColorsEnabled: Boolean get() = prefs.monetColorsEnabled
+    val useSamsungVideoPlayer: Boolean get() = prefs.useSamsungVideoPlayer
+
+    fun updateMonetColors(enabled: Boolean) {
+        prefs.monetColorsEnabled = enabled
+    }
+
+    fun updateUseSamsungVideoPlayer(enabled: Boolean) {
+        prefs.useSamsungVideoPlayer = enabled
+    }
+
     var viewMode by mutableStateOf(prefs.viewMode)
         private set
 
@@ -39,7 +50,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var fineScrubbingEnabled by mutableStateOf(prefs.fineScrubbingEnabled)
         private set
 
-    var pipEnabled by mutableStateOf(prefs.pipEnabled)
+    var autoPipEnabled by mutableStateOf(prefs.autoPipEnabled)
         private set
 
     var backgroundPlaybackEnabled by mutableStateOf(prefs.backgroundPlaybackEnabled)
@@ -110,9 +121,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         prefs.fineScrubbingEnabled = value
     }
 
-    fun updatePipEnabled(value: Boolean) {
-        pipEnabled = value
-        prefs.pipEnabled = value
+    fun updateAutoPipEnabled(value: Boolean) {
+        autoPipEnabled = value
+        prefs.autoPipEnabled = value
     }
 
     fun updateBackgroundPlayback(value: Boolean) {

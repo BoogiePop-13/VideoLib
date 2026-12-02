@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="library_splash_background">@android:color/white</color>
+    <color name="settings_canvas">@color/oui_des_round_and_bgcolor</color>
+    <color name="settings_card_surface">@color/oui_des_background_color</color>
+    <color name="settings_accent">@android:color/system_accent1_600</color>
+    <color name="settings_on_accent">@android:color/system_accent1_0</color>
+    <color name="videolib_fixed_blue_light">#0068D0</color>
+    <color name="videolib_fixed_blue_dark">#85BDFF</color>
+    <color name="videolib_on_fixed_blue_dark">#002F63</color>
+    <color name="settings_fixed_accent">@color/videolib_fixed_blue_light</color>
+    <color name="settings_on_fixed_accent">@android:color/white</color>
+</resources>

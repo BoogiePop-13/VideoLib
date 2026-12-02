@@ -1,12 +1,15 @@
 package com.local.videolib.ui
 
 import android.app.Activity
+import android.content.Context
 import android.provider.MediaStore
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog as AppCompatAlertDialog
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -18,17 +21,15 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import com.local.videolib.ui.components.ContinuousRoundedShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
-import com.local.videolib.ui.components.GrayButton as Button
 import com.local.videolib.ui.components.GrayTextButton as TextButton
 import com.local.videolib.ui.components.GrayIconButton as IconButton
 import androidx.compose.runtime.*
@@ -46,9 +47,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -62,6 +65,9 @@ import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.GrayIndication
 import com.local.videolib.ui.components.LibraryPillBackgroundColor
 import com.local.videolib.ui.components.LibraryPillHazeStyle
+import com.local.videolib.ui.components.OneUiDialogNameField
+import com.local.videolib.ui.components.useOneUiDialogGlass
+import com.local.videolib.ui.theme.oneUiSettingsTheme
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
@@ -129,12 +135,17 @@ fun MediaManagementDialogs(
             confirmButton = { TextButton(onClick = { manager.request(SystemMediaAction.TRASH, current.videos, current.folders) }) { Text("继续") } },
             dismissButton = { TextButton(onClick = { manager.dialog = null }) { Text("取消") } },
         )
-        is ManagementDialog.DeleteForever -> AlertDialog(
-            onDismissRequest = { manager.dialog = null }, title = { Text("永久删除 ${current.videos.size} 个视频？") },
-            text = { Text("此操作无法恢复。") },
-            confirmButton = { TextButton(onClick = { manager.request(SystemMediaAction.DELETE, current.videos) }) { Text("永久删除") } },
-            dismissButton = { TextButton(onClick = { manager.dialog = null }) { Text("取消") } },
-        )
+        is ManagementDialog.TrashConfirmation -> DisposableEffect(context, current, manager) {
+            val dialog = createTrashActionDialog(
+                context = context,
+                action = current.action,
+                videoCount = current.videos.size,
+                onConfirm = { manager.request(current.action, current.videos) },
+                onCancel = { manager.dialog = null },
+            )
+            dialog.show()
+            onDispose { dialog.dismiss() }
+        }
         null -> Unit
     }
     TransferTaskDialogs(manager, hazeState)
@@ -144,6 +155,32 @@ fun MediaManagementDialogs(
             CircularProgressIndicator(Modifier.size(28.dp)); Text(manager.progress.ifEmpty { "请稍候…" })
         } }, confirmButton = {},
     )
+}
+
+internal fun createTrashActionDialog(
+    context: Context,
+    action: SystemMediaAction,
+    videoCount: Int,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+): AppCompatAlertDialog {
+    val (label, message) = when (action) {
+        SystemMediaAction.RESTORE -> "恢复" to "视频将移出回收站。"
+        SystemMediaAction.DELETE -> "永久删除" to "此操作无法恢复。"
+        else -> error("Invalid trash confirmation action: $action")
+    }
+    val themedContext = ContextThemeWrapper(context, context.oneUiSettingsTheme())
+    return AppCompatAlertDialog.Builder(themedContext, R.style.ThemeOverlay_VideoLib_TrashDialog)
+        .setTitle("$label $videoCount 个视频？")
+        .setMessage(message)
+        .setNegativeButton("取消") { _, _ -> onCancel() }
+        .setPositiveButton(label) { _, _ -> onConfirm() }
+        .setOnCancelListener { onCancel() }
+        .create()
+        .apply {
+            setCanceledOnTouchOutside(true)
+            useOneUiDialogGlass()
+        }
 }
 
 @Composable
@@ -157,7 +194,6 @@ internal fun MediaManagementMenu(manager: MediaManagementViewModel, hazeState: H
         expanded = isMenu,
         onDismissRequest = { manager.dialog = null }, hazeState = hazeState,
         aboveAnchor = true,
-        shadowElevation = 0.dp,
         morphState = morphState,
     ) {
         when (val current = menu) {
@@ -179,6 +215,9 @@ internal fun MediaManagementMenu(manager: MediaManagementViewModel, hazeState: H
         }
     }
 }
+
+private val DestinationFormShape = ContinuousRoundedShape(26.dp)
+private val DestinationControlShape = ContinuousRoundedShape(14.dp)
 
 @Composable
 private fun DestinationForm(
@@ -217,21 +256,25 @@ private fun DestinationForm(
                 indication = null,
                 onClick = dismissOrBack,
             ).clearAndSetSemantics { })
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
-                val shape = MaterialTheme.shapes.extraLarge
+            BoxWithConstraints(
+                Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 24.dp, vertical = 12.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                val cardHeight = minOf(300.dp, maxHeight)
+                val verticalPadding = if (cardHeight < 260.dp) 12.dp else 20.dp
                 Surface(
-                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().height(minOf(360.dp, maxHeight))
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().height(cardHeight)
                         .semantics { contentDescription = title + "弹窗" },
-                    shape = shape, color = Color.Transparent, contentColor = Color.Black,
+                    shape = DestinationFormShape, color = Color.Transparent, contentColor = Color.Black,
                     tonalElevation = 0.dp, shadowElevation = 6.dp,
                 ) {
-                    Box(Modifier.fillMaxSize().clip(shape)
+                    Box(Modifier.fillMaxSize().clip(DestinationFormShape)
                         .hazeEffect(state = hazeState, style = LibraryPillHazeStyle)
                         .background(LibraryPillBackgroundColor)) {
                         // Keep the glass and outer bounds outside the page transition.
                         AnimatedContent(
                             targetState = choosing,
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = verticalPadding),
                             transitionSpec = {
                                 val direction = if (targetState) 1 else -1
                                 ((fadeIn(tween(180)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 10 }) togetherWith
@@ -242,11 +285,11 @@ private fun DestinationForm(
                         ) { page ->
                             val active = page == choosing
                             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = if (page) 48.dp else 36.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (page) IconButton(onClick = { choosing = false }, enabled = active) {
                                         Icon(painterResource(R.drawable.ic_lucide_back), "返回表单", tint = Color.Black)
                                     }
-                                    Text(if (page) "保存位置" else title, style = MaterialTheme.typography.headlineSmall, color = Color.Black)
+                                    Text(if (page) "保存位置" else title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 if (page) {
                                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = destinations.indexOf(selected).coerceAtLeast(0))
@@ -257,7 +300,7 @@ private fun DestinationForm(
                                                 LibraryPillSelectionColor.copy(alpha = if (selected == destination) LibraryPillSelectionColor.alpha else 0f),
                                             )
                                             val checkColor by animateGrayColor(Color.Black.copy(alpha = if (selected == destination) 1f else 0f))
-                                            Row(Modifier.fillMaxWidth().clip(ContinuousRoundedShape(12.dp))
+                                            Row(Modifier.fillMaxWidth().clip(DestinationControlShape)
                                                 .background(selectionColor)
                                                 .clickable(enabled = active, interactionSource = null, indication = GrayIndication()) { onSelect(destination); choosing = false }.padding(horizontal = 12.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically) {
@@ -270,23 +313,19 @@ private fun DestinationForm(
                                             }
                                         }
                                     }
-                                } else Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), enabled = active), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        content(active)
-                                    }
-                                    Row(Modifier.fillMaxWidth().clip(ContinuousRoundedShape(16.dp)).background(LibraryPillSelectionColor)
-                                        .clickable(enabled = active, interactionSource = null, indication = GrayIndication()) { choosing = true; focus.clearFocus(); keyboard?.hide() }.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Icon(painterResource(R.drawable.ic_lucide_folder), null, Modifier.size(22.dp), tint = Color.Black)
-                                        Column(Modifier.weight(1f)) {
-                                            Text("保存位置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text(selected.path, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(painterResource(R.drawable.ic_lucide_chevron), "选择位置", Modifier.size(18.dp), tint = Color.Black)
+                                } else Column(
+                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), enabled = active),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    content(active)
+                                    DestinationPathRow(selected.path, active) {
+                                        choosing = true
+                                        focus.clearFocus()
+                                        keyboard?.hide()
                                     }
                                 }
-                                Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.BottomEnd) {
-                                    if (page) TextButton(onClick = { choosing = false }, enabled = active, colors = ButtonDefaults.textButtonColors(contentColor = Color.Black)) { Text("返回") }
+                                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                    if (page) DestinationFormAction("返回", active, Modifier.fillMaxWidth()) { choosing = false }
                                     else actions(active)
                                 }
                             }
@@ -299,13 +338,48 @@ private fun DestinationForm(
 }
 
 @Composable
-private fun FormActions(dismiss: () -> Unit, label: String, enabled: Boolean, confirm: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = dismiss, colors = ButtonDefaults.textButtonColors(contentColor = Color.Black)) { Text("取消") }
-        Button(onClick = confirm, enabled = enabled, shape = ContinuousRoundedShape(22.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)) { Text(label) }
+private fun DestinationPathRow(path: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(DestinationControlShape)
+            .clickable(
+                enabled = enabled, interactionSource = null, indication = GrayIndication(),
+                onClickLabel = "选择保存位置", onClick = onClick,
+            ).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("保存位置", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            path, Modifier.weight(1.35f), color = destinationFormAccent(),
+            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Icon(painterResource(R.drawable.ic_lucide_chevron), null, Modifier.size(16.dp), tint = Color.Black.copy(alpha = 0.64f))
     }
 }
+
+@Composable
+private fun FormActions(dismiss: () -> Unit, label: String, active: Boolean, canConfirm: Boolean, confirm: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        DestinationFormAction("取消", active, Modifier.weight(1f), dismiss)
+        VerticalDivider(Modifier.height(16.dp), thickness = 1.dp, color = Color(0x3B848487))
+        DestinationFormAction(label, active && canConfirm, Modifier.weight(1f), confirm)
+    }
+}
+
+@Composable
+private fun DestinationFormAction(label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val accent = destinationFormAccent()
+    TextButton(
+        onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = accent, disabledContentColor = accent.copy(alpha = 0.4f)),
+    ) { Text(label, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+}
+
+// The shared white glass stays light in dark mode, so use the darker tone of its accent.
+@Composable
+private fun destinationFormAccent(): Color =
+    if (isSystemInDarkTheme()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
 
 private data class Destination(val volume: String, val path: String)
 
@@ -334,16 +408,11 @@ private fun CreateFolderDialog(folders: List<FolderItem>, parentFolder: FolderIt
         }
     }
     DestinationForm("新建文件夹", hazeState, destinations, selected, { selected = it }, dismiss,
-        focusRequester = focusRequester, actions = { active -> FormActions(dismiss, "新建", canCreate && active) { create() } }) { active ->
-        Text("为视频取一个新去处，空文件夹也会保留。", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(name, { name = it }, label = { Text("文件夹名称") }, placeholder = { Text("例如：旅行视频") },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focusRequester),
-            shape = ContinuousRoundedShape(16.dp), singleLine = true, isError = error != null, enabled = active,
-            supportingText = if (error != null) { { Text(error) } } else null,
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Black.copy(alpha = 0.5f), focusedLabelColor = Color.Black, cursorColor = Color.Black),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onDone = { create() }))
+        focusRequester = focusRequester, actions = { active -> FormActions(dismiss, "新建", active, canCreate, create) }) { active ->
+        OneUiDialogNameField(
+            name, { name = it }, "文件夹名称", error, active, destinationFormAccent(),
+            modifier = Modifier.focusRequester(focusRequester), onDone = create,
+        )
     }
 }
 
@@ -358,13 +427,8 @@ private fun DestinationDialog(
     val error = if (name.isNotBlank()) runCatching { MediaPaths.folderName(name) }.exceptionOrNull()?.message else null
     val submit = { if (error == null) confirm(selected.volume, selected.path, name) }
     DestinationForm(title, hazeState, destinations, selected, { selected = it }, dismiss,
-        actions = { active -> FormActions(dismiss, actionLabel, error == null && active) { submit() } }) { active ->
-        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(name, { name = it }, label = { Text("新建子文件夹（可选）") }, placeholder = { Text("留空则使用所选位置") },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = ContinuousRoundedShape(16.dp), singleLine = true,
-            isError = error != null, enabled = active, supportingText = if (error != null) { { Text(error) } } else null,
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Black.copy(alpha = 0.5f), focusedLabelColor = Color.Black, cursorColor = Color.Black),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onDone = { submit() }))
+        actions = { active -> FormActions(dismiss, actionLabel, active, error == null, submit) }) { active ->
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = Color.Black.copy(alpha = 0.72f))
+        OneUiDialogNameField(name, { name = it }, "新建子文件夹（可选）", error, active, destinationFormAccent(), onDone = submit)
     }
 }

@@ -21,4 +21,38 @@
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowSplashScreenBackground">@android:color/black</item>
     </style>
+    <attr name="videoLibAccent" format="color" />
+    <attr name="videoLibOnAccent" format="color" />
+
+    <!-- Settings use the sample-app theme in their own activity scope. -->
+    <style name="Theme.VideoLib.Settings" parent="OneUITheme">
+        <item name="android:windowBackground">@color/settings_canvas</item>
+        <item name="videoLibAccent">@color/settings_accent</item>
+        <item name="videoLibOnAccent">@color/settings_on_accent</item>
+        <item name="colorPrimary">?attr/videoLibAccent</item>
+        <item name="colorPrimaryDark">?attr/videoLibAccent</item>
+        <item name="colorAccent">?attr/videoLibAccent</item>
+        <item name="colorControlActivated">?attr/videoLibAccent</item>
+        <item name="android:colorPrimary">?attr/videoLibAccent</item>
+        <item name="android:colorPrimaryDark">?attr/videoLibAccent</item>
+        <item name="android:colorAccent">?attr/videoLibAccent</item>
+        <item name="android:colorControlActivated">?attr/videoLibAccent</item>
+        <item name="seslSwitchBarStyle">@style/Widget.VideoLib.Settings.SwitchBar</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.VideoLib.Settings.AlertDialog</item>
+    </style>
+
+    <style name="Theme.VideoLib.Settings.Fixed" parent="Theme.VideoLib.Settings">
+        <item name="videoLibAccent">@color/settings_fixed_accent</item>
+        <item name="videoLibOnAccent">@color/settings_on_fixed_accent</item>
+    </style>
+
+    <style name="Theme.VideoLib.Library" parent="Theme.VideoLib.Settings">
+        <item name="android:windowSplashScreenBackground">@color/library_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+    </style>
+
+    <style name="ThemeOverlay.VideoLib.TrashDialog" parent="ThemeOverlay.VideoLib.Settings.AlertDialog">
+        <item name="android:windowBackground">@drawable/trash_dialog_inset_background</item>
+    </style>
 </resources>

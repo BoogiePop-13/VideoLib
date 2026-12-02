@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="媒体库">
+        <ListPreference
+            android:key="view_mode"
+            android:title="视图模式"
+            android:dialogTitle="视图模式"
+            android:entries="@array/settings_view_mode_entries"
+            android:entryValues="@array/settings_view_mode_values"
+            app:useSimpleSummaryProvider="true"
+            app:persistent="false" />
+
+        <ListPreference
+            android:key="sort"
+            android:title="排序方式"
+            android:dialogTitle="排序方式"
+            android:entries="@array/settings_sort_entries"
+            android:entryValues="@array/settings_sort_values"
+            app:useSimpleSummaryProvider="true"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="show_hidden"
+            android:title="显示隐藏文件夹"
+            android:summary="被隐藏的文件夹也会出现在文件夹页"
+            app:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="外观">
+        <SwitchPreferenceCompat
+            android:key="dark_mode"
+            android:title="深色模式"
+            android:summary="开启使用深色，关闭使用浅色"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="monet_colors"
+            android:title="莫奈取色"
+            android:summary="跟随系统色板，关闭后使用固定蓝色"
+            app:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="播放">
+        <SwitchPreferenceCompat
+            android:key="samsung_video_player"
+            android:title="使用三星视频播放器"
+            android:summary="开启后，新打开的视频交给三星视频播放器，播放设置由三星播放器管理"
+            app:disableDependentsState="true"
+            app:persistent="false" />
+
+        <SeslSwitchPreferenceScreen
+            android:key="background_playback"
+            android:dependency="samsung_video_player"
+            android:title="后台播放"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="pip"
+            android:dependency="samsung_video_player"
+            android:title="自动小窗播放"
+            android:summary="播放中返回桌面时自动进入画中画，后台音频播放优先"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="long_press_speed"
+            android:dependency="samsung_video_player"
+            android:title="长按 2 倍速"
+            android:summary="播放页长按画面临时使用 2 倍速"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="seek_preview"
+            android:dependency="samsung_video_player"
+            android:title="滑动预览"
+            android:summary="滑动调节进度时显示画面，关闭后仅显示时间"
+            app:persistent="false" />
+
+        <ListPreference
+            android:key="scrubbing"
+            android:dependency="samsung_video_player"
+            android:title="进度拖动"
+            android:dialogTitle="画面滑动的进度灵敏度"
+            android:entries="@array/settings_scrub_entries"
+            android:entryValues="@array/settings_scrub_values"
+            app:useSimpleSummaryProvider="true"
+            app:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="数据与存储">
+        <Preference android:key="resume" android:title="清除播放进度" />
+        <Preference android:key="cache" android:title="清理缩略图缓存" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="权限">
+        <Preference android:key="permission" android:title="媒体访问权限" />
+        <Preference android:key="visibility" android:title="本机视频"
+            android:selectable="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="关于">
+        <Preference android:key="version" android:title="版本" android:selectable="false" />
+        <Preference android:key="author" android:title="作者" android:summary="白毛不吃折耳根"
+            android:selectable="false" />
+        <Preference android:key="github" android:title="GitHub" android:summary="BoogiePop-13"
+            android:selectable="false" />
+        <Preference android:key="licenses" android:title="图标与开源许可" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

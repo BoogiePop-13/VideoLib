@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ThemeOverlay.VideoLib.Settings.AlertDialog" parent="OneUI.ThemeOverlay.AlertDialog.Light">
+        <item name="colorPrimary">?attr/videoLibAccent</item>
+        <item name="colorPrimaryDark">?attr/videoLibAccent</item>
+        <item name="colorAccent">?attr/videoLibAccent</item>
+        <item name="colorControlActivated">?attr/videoLibAccent</item>
+        <item name="android:colorPrimary">?attr/videoLibAccent</item>
+        <item name="android:colorPrimaryDark">?attr/videoLibAccent</item>
+        <item name="android:colorAccent">?attr/videoLibAccent</item>
+        <item name="android:colorControlActivated">?attr/videoLibAccent</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/Widget.VideoLib.Settings.DialogButton</item>
+        <item name="textAppearanceListItem">@style/TextAppearance.VideoLib.Settings.DialogList</item>
+        <item name="textColorAlertDialogListItem">@color/settings_choice_text</item>
+    </style>
+    <style name="Widget.VideoLib.Settings.DialogButton" parent="Widget.AppCompat.Light.Button.Dialog">
+        <item name="android:textColor">?attr/videoLibAccent</item>
+    </style>
+    <style name="TextAppearance.VideoLib.Settings.DialogList" parent="Base.TextAppearance.AppCompat.Light.Dialog.List">
+        <item name="android:textColor">@color/settings_choice_text</item>
+    </style>
+    <style name="Widget.VideoLib.Settings.SwitchBar" parent="Widget.AppCompat.Light.SeslSwitchBar">
+        <item name="seslSwitchBarBackgroundActivatedColor">?attr/videoLibAccent</item>
+        <item name="seslSwitchBarTextActivatedColor">?attr/videoLibOnAccent</item>
+    </style>
+</resources>

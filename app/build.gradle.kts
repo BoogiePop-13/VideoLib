@@ -6,13 +6,14 @@ plugins {
 android {
     namespace = "com.local.videolib"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.local.videolib"
-        minSdk = 33
-        targetSdk = 36
-        versionCode = 117
-        versionName = "0.117"
+        minSdk = 36
+        targetSdk = 37
+        versionCode = 164
+        versionName = "0.164"
         ndk {
             // 真机（骁龙 8 Elite）为 arm64；x86_64 仅用于本机模拟器调试
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -24,8 +25,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildTypes {
@@ -43,6 +44,14 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            it.jvmArgs(
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+            )
+        }
     }
 
     packaging {
@@ -54,7 +63,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
@@ -62,7 +71,10 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("io.github.tribalfs:oneui-design:0.9.20+oneui8") {
+        exclude(group = "com.google.mlkit")
+        exclude(group = "com.google.android.gms")
+    }
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
@@ -71,7 +83,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    // 毛玻璃（真实背景模糊，Android 12+ 走 RenderEffect）
     implementation("dev.chrisbanes.haze:haze:1.6.10")
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
@@ -80,4 +91,31 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 }
+
+// SESL supplies these AndroidX classes. https://github.com/tribalfs/sesl-androidx#usage
+configurations.configureEach {
+    exclude("androidx.core", "core")
+    exclude("androidx.core", "core-ktx")
+    exclude("androidx.customview", "customview")
+    exclude("androidx.coordinatorlayout", "coordinatorlayout")
+    exclude("androidx.drawerlayout", "drawerlayout")
+    exclude("androidx.viewpager2", "viewpager2")
+    exclude("androidx.viewpager", "viewpager")
+    exclude("androidx.appcompat", "appcompat")
+    exclude("androidx.fragment", "fragment")
+    exclude("androidx.fragment", "fragment-ktx")
+    exclude("androidx.preference", "preference")
+    exclude("androidx.recyclerview", "recyclerview")
+    exclude("androidx.slidingpanelayout", "slidingpanelayout")
+    exclude("androidx.swiperefreshlayout", "swiperefreshlayout")
+    exclude("com.google.android.material", "material")
+}
+
+
+
+
+

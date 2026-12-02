@@ -24,7 +24,7 @@ sealed interface ManagementDialog {
     data object CreateFolder : ManagementDialog
     data class Transfer(val videos: List<VideoItem>, val folders: List<FolderItem>, val copy: Boolean) : ManagementDialog
     data class RemoveFolders(val folders: List<FolderItem>, val videos: List<VideoItem>) : ManagementDialog
-    data class DeleteForever(val videos: List<VideoItem>) : ManagementDialog
+    data class TrashConfirmation(val action: SystemMediaAction, val videos: List<VideoItem>) : ManagementDialog
 }
 
 enum class SystemMediaAction { WRITE, TRASH, RESTORE, DELETE }

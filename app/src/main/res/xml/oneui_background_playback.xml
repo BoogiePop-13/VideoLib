@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <dev.oneuiproject.oneui.preference.SwitchBarPreference
+        android:key="enabled"
+        android:title="后台播放"
+        android:summary="按下方选择的情况继续播放声音"
+        app:persistent="false" />
+
+    <PreferenceCategory android:title="继续播放的情况">
+        <SwitchPreferenceCompat
+            android:key="return"
+            android:dependency="enabled"
+            android:title="视频播放页返回后继续播放"
+            android:summary="侧边返回或点击播放页返回按钮"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="home"
+            android:dependency="enabled"
+            android:title="返回桌面后继续播放"
+            android:summary="从底部上滑返回桌面"
+            app:persistent="false" />
+
+        <SwitchPreferenceCompat
+            android:key="screen_off"
+            android:dependency="enabled"
+            android:title="关闭手机屏幕继续播放"
+            android:summary="熄屏后继续播放音频"
+            app:persistent="false" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

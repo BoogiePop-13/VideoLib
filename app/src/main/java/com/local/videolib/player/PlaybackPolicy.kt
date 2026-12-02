@@ -11,11 +11,11 @@ internal object PlaybackPolicy {
         options: BackgroundPlaybackOptions,
         reason: PlaybackExitReason,
         audioOnly: Boolean,
-        pipEnabled: Boolean,
+        autoPipEnabled: Boolean,
     ): BackgroundAction = when {
         !playWhenReady -> BackgroundAction.PAUSE
         mayContinueHidden(options, reason, audioOnly) -> BackgroundAction.AUDIO
-        reason == PlaybackExitReason.HOME && pipEnabled -> BackgroundAction.PICTURE_IN_PICTURE
+        reason == PlaybackExitReason.HOME && autoPipEnabled -> BackgroundAction.PICTURE_IN_PICTURE
         else -> BackgroundAction.PAUSE
     }
 

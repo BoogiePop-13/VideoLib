@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="settings_view_mode_entries">
+        <item>三列网格</item>
+        <item>两列网格</item>
+        <item>列表</item>
+    </string-array>
+    <string-array name="settings_view_mode_values">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+    </string-array>
+    <string-array name="settings_sort_entries">
+        <item>最近添加</item>
+        <item>名称</item>
+        <item>大小</item>
+        <item>时长</item>
+    </string-array>
+    <string-array name="settings_sort_values">
+        <item>DATE_DESC</item>
+        <item>NAME_ASC</item>
+        <item>SIZE_DESC</item>
+        <item>DURATION_DESC</item>
+    </string-array>
+    <string-array name="settings_scrub_entries">
+        <item>标准</item>
+        <item>精细</item>
+    </string-array>
+    <string-array name="settings_scrub_values">
+        <item>standard</item>
+        <item>fine</item>
+    </string-array>
+</resources>

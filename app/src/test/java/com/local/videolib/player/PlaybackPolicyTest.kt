@@ -70,6 +70,13 @@ class PlaybackPolicyTest {
     }
 
     @Test
+    fun `disabled automatic pip defers to the home audio preference`() {
+        val reason = PlaybackExitReason.HOME
+        assertEquals(BackgroundAction.PAUSE, PlaybackPolicy.onLeave(true, enabled.copy(continueOnHome = false), reason, false, autoPipEnabled = false))
+        assertEquals(BackgroundAction.AUDIO, PlaybackPolicy.onLeave(true, enabled, reason, false, autoPipEnabled = false))
+    }
+
+    @Test
     fun `returning to previous page never starts automatic pip`() {
         assertEquals(BackgroundAction.PAUSE, PlaybackPolicy.onLeave(true, enabled.copy(continueOnReturn = false), PlaybackExitReason.RETURN, false, true))
     }

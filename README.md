@@ -2,7 +2,7 @@
 
 Android 本地视频库，使用 Kotlin、Jetpack Compose 和 AndroidX Media3，界面参考三星视频库的使用习惯。无账号，不需要网络权限。
 
-当前版本为 **0.117**。
+当前版本为 **0.164**，设置页以 0.120 和 One UI Design sample-app 为基线，大标题使用原生过渡，紧凑标题与返回药丸按实际顶栏折叠和内容重叠程度衔接。
 
 ## 功能
 
@@ -11,6 +11,7 @@ Android 本地视频库，使用 Kotlin、Jetpack Compose 和 AndroidX Media3，
 - 删除视频时移入系统回收站；独立回收站页面支持恢复及确认后的永久删除。
 - 支持从其他应用打开本地视频。
 - 本地播放、进度记忆、倍速、手势控制和画中画。
+- 可选用三星视频播放器打开视频。开启后，内置播放器专属设置暂时停用，切回后继续沿用原设置。
 - 按视频记忆倍速和画面适应方式；支持读取内置章节，以及添加、重命名和删除手动标记。
 - 支持音轨和内嵌字幕切换，导入 SRT、VTT、ASS、SSA 字幕，并调整字幕延迟。
 - 滑动画面和拖动进度条时，预览使用统一的底部位置；设置中的“滑动预览”默认开启，关闭后仅显示时间提示。
@@ -18,8 +19,8 @@ Android 本地视频库，使用 Kotlin、Jetpack Compose 和 AndroidX Media3，
 - 音频播放及后台播放，可分别配置侧边返回、返回桌面和熄屏后的播放行为。
 - 系统媒体通知显示视频封面，提供快退 10 秒、播放/暂停和快进 10 秒。
 - 单选视频后，通过底部“编辑”按钮直接打开三星原生视频编辑器；返回后自动刷新媒体列表。
-- 设置页提供缓存管理及播放选项，支持选择精细拖动。
-- 界面采用黑白灰毛玻璃药丸，圆角主体使用标准圆弧，直边交界处加入短距离柔和过渡。
+- 设置主页与后台播放二级页沿用 One UI 原生分组、单选弹窗和开关，系统栏附近提供白雾渐隐，返回箭头随滚动形成圆形悬浮药丸。
+- 媒体库与播放器采用黑白灰毛玻璃药丸，圆角主体使用标准圆弧，直边交界处加入短距离柔和过渡。
 
 三星编辑入口需要设备上安装并启用三星 Studio。已在 Android 16 的三星手机上验证跳转、取消返回、保存副本和列表刷新，其他系统版本的入口可能不同。
 
@@ -27,18 +28,29 @@ Android 本地视频库，使用 Kotlin、Jetpack Compose 和 AndroidX Media3，
 
 | 配置 | 版本 |
 | --- | --- |
-| 最低 Android 版本 | Android 13 / API 33 |
-| compileSdk / targetSdk | 37 / 36 |
-| Android Gradle Plugin | 9.2.1 |
-| Gradle Wrapper | 9.4.1 |
-| Compose 编译插件 | 2.2.10 |
+| 最低 Android 版本 | Android 16 / API 36 |
+| compileSdk / targetSdk | 37.1 / 37 |
+| Android Gradle Plugin | 9.3.3 |
+| Gradle Wrapper | 9.5.0 |
+| Kotlin / Compose 编译插件 | 2.4.10 |
 | Compose BOM | 2026.09.00 |
 | Media3 | 1.11.1 |
 | Haze | 1.6.10 |
+| One UI Design | 0.9.20+oneui8 |
+| JVM | 21 |
 
-使用 Android Studio 打开仓库根目录，配置 JDK 21 和 Android SDK 37。Android Studio 会在本机生成 `local.properties`，该文件不提交到仓库。
+使用 Android Studio 打开仓库根目录，配置 JDK 21 和 Android SDK 37.1。Android Studio 会在本机生成 `local.properties`，该文件不提交到仓库。
 
 ## 构建和检查
+
+One UI Design 与 SESL 依赖通过 GitHub Packages 下载，需要具备 `read:packages` 权限的 GitHub 登录。Gradle 从 `GITHUB_ACTOR`、`GITHUB_PACKAGES_TOKEN` 环境变量或本机 Gradle 属性 `gpr.user`、`gpr.key` 读取凭据。
+
+已登录 GitHub CLI 时，可在当前 PowerShell 进程提供凭据。
+
+```powershell
+$env:GITHUB_ACTOR = gh api user --jq '.login'
+$env:GITHUB_PACKAGES_TOKEN = gh auth token
+```
 
 Windows PowerShell：
 
@@ -50,7 +62,9 @@ Windows PowerShell：
 
 macOS / Linux 使用 `./gradlew` 执行相同任务。为控制构建内存占用，按顺序执行这些命令。
 
-0.117 已通过 173 项 JVM 单元测试、Android Lint（0 错误）及 Release 构建，并在三星 Android 16 手机上完成保留数据安装与版本核对。交界曲线的实际观感由用户确认。
+设置页使用 `Theme.VideoLib.Settings`、`ToolbarLayout`、原生 `PreferenceCategory`、单选弹窗和开关。原生列表与 Compose 白雾分别通过 `layout_location="root"` 铺满窗口，列表保持原生嵌套滚动。左右 20dp 留白放在列表内容 padding 中。上下白雾的覆盖高度分别为实际状态栏或手势区高度加 12dp 羽化，使用纯色透明度渐变。48dp 返回圆形表面的左边缘与列表卡片对齐，24dp 原生箭头经过视觉居中校正。原生大标题使用 SESL 的交叉淡化和位移，返回圆面与紧凑标题的额外淡出依据实际 AppBar 折叠和内容重叠程度计算，淡出区间按紧凑栏实际高度自适应。设置控件与后台播放总开关使用与主页一致的系统动态色角色。偏好列表的固定视口遮罩透明化，分组首末行显式绘制各自圆角，并在底部白雾上方保留 24dp 内容留白。偏好经 `SettingsViewModel` 和 `PrefsStore` 保存。
+
+视觉参数以工程 `AGENTS.md` 中合并后的 One UI 8.5 规范为准，组件包含系统浅色与纯黑模式的预览。实际界面由使用者在设备上确认。实现采用 One UI Design sample-app、根层布局与 Compose 渐变画刷的公开 API。[原生设置示例](https://github.com/tribalfs/oneui-design/tree/main/sample-app) · [Compose 渐变画刷](https://developer.android.com/develop/ui/compose/graphics/draw/brush)
 
 ## 安装包与签名
 
@@ -67,4 +81,6 @@ macOS / Linux 使用 `./gradlew` 执行相同任务。为控制构建内存占�
 
 ## 第三方组件
 
-项目使用 AndroidX / Jetpack Compose / Media3（Apache-2.0）、[Haze](https://github.com/chrisbanes/haze)（Apache-2.0）和 [Lucide](https://lucide.dev/license) 图标（ISC）。第三方组件继续遵循各自的许可，图标资源保留来源说明。Lucide 的许可全文见 [third_party/lucide.LICENSE](third_party/lucide.LICENSE)。
+项目使用 One UI Design（MIT）、SESL（Apache-2.0）、AndroidX / Jetpack Compose / Media3（Apache-2.0）、[Haze](https://github.com/chrisbanes/haze)（Apache-2.0）和 [Lucide](https://lucide.dev/license) 图标（ISC）。第三方组件继续遵循各自的许可，图标资源保留来源说明。Lucide 的许可全文见 [third_party/lucide.LICENSE](third_party/lucide.LICENSE)。
+
+One UI Design 的许可全文见 [应用内离线许可](app/src/main/assets/licenses/oneui-design.LICENSE)。

@@ -2,9 +2,10 @@ package com.local.videolib.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -12,7 +13,7 @@ import androidx.core.app.ActivityOptionsCompat
 import com.local.videolib.R
 import com.local.videolib.ui.theme.VideoLibTheme
 
-class TrashActivity : ComponentActivity() {
+class TrashActivity : AppCompatActivity() {
     private val manager by viewModels<MediaManagementViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,6 +24,11 @@ class TrashActivity : ComponentActivity() {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.slide_in_left, R.anim.slide_out_right)
         }
         setContent { VideoLibTheme { TrashScreen(manager, onBack = ::finish) } }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onResume() {

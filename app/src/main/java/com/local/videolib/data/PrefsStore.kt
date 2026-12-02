@@ -1,15 +1,33 @@
 package com.local.videolib.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 
 class PrefsStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("video_prefs", Context.MODE_PRIVATE)
 
+    var monetColorsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MONET_COLORS, true)
+        set(value) = prefs.edit { putBoolean(KEY_MONET_COLORS, value) }
+
+    internal fun observeMonetColors(onChanged: (Boolean) -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_MONET_COLORS || key == null) onChanged(monetColorsEnabled)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onChanged(monetColorsEnabled)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     var lastSpeed: Float
         get() = prefs.getFloat(KEY_SPEED, 1f)
         set(value) = prefs.edit().putFloat(KEY_SPEED, value).apply()
+
+    var useSamsungVideoPlayer: Boolean
+        get() = prefs.getBoolean(KEY_USE_SAMSUNG_VIDEO_PLAYER, false)
+        set(value) = prefs.edit { putBoolean(KEY_USE_SAMSUNG_VIDEO_PLAYER, value) }
 
     var longPressSpeedEnabled: Boolean
         get() = prefs.getBoolean(KEY_LONG_PRESS_SPEED, true)
@@ -53,9 +71,9 @@ class PrefsStore(context: Context) {
     }
 
     /** 小窗（画中画）播放：返回桌面时自动进入 */
-    var pipEnabled: Boolean
-        get() = prefs.getBoolean(KEY_PIP, true)
-        set(value) = prefs.edit().putBoolean(KEY_PIP, value).apply()
+    var autoPipEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PIP, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PIP, value).apply()
 
     /** 离开播放页或锁屏后继续播放音频，默认关闭。 */
     var backgroundPlaybackEnabled: Boolean
@@ -99,11 +117,13 @@ class PrefsStore(context: Context) {
 
     private companion object {
         const val KEY_SPEED = "last_speed"
+        const val KEY_MONET_COLORS = "monet_colors_enabled"
+        const val KEY_USE_SAMSUNG_VIDEO_PLAYER = "use_samsung_video_player"
         const val KEY_LONG_PRESS_SPEED = "long_press_speed"
         const val KEY_SEEK_PREVIEW = "seek_preview_enabled"
         const val KEY_FINE_SCRUBBING = "fine_scrubbing_enabled"
         const val KEY_VIEW_MODE = "view_mode"
-        const val KEY_PIP = "pip_enabled"
+        const val KEY_AUTO_PIP = "pip_enabled"
         const val KEY_BACKGROUND_PLAYBACK = "background_playback"
         const val KEY_BACKGROUND_RETURN = "background_continue_on_return"
         const val KEY_BACKGROUND_HOME = "background_continue_on_home"

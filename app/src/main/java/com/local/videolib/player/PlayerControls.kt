@@ -39,7 +39,6 @@ import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.LibraryPillSelectionColor
-import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.rememberPillMenuMorphState
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
@@ -60,7 +59,6 @@ internal fun PlayerControls(
     locked: Boolean,
     speed: Float,
     resizeMode: Int,
-    pipEnabled: Boolean,
     onPlayPause: () -> Unit,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
@@ -80,7 +78,6 @@ internal fun PlayerControls(
     SideEffect { onPopupVisible(menu != null) }
     DisposableEffect(Unit) { onDispose { onPopupVisible(false) } }
     val foreground = Color.Black
-    val pipTint by animateGrayColor(foreground.copy(alpha = if (pipEnabled) 1f else 0.3f))
     val videoForeground = Color.White
     val fraction = if (duration > 0) (position.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
 
@@ -177,8 +174,8 @@ internal fun PlayerControls(
                                 }
                             }
                         }
-                        IconButton(onClick = onPip, enabled = pipEnabled) {
-                            Icon(painterResource(R.drawable.ic_lucide_pip), "小窗播放", tint = pipTint, modifier = Modifier.size(23.dp))
+                        IconButton(onClick = onPip) {
+                            Icon(painterResource(R.drawable.ic_lucide_pip), "小窗播放", tint = foreground, modifier = Modifier.size(23.dp))
                         }
                         Box {
                             IconButton(onClick = { menu = "speed" }, modifier = Modifier.semantics { contentDescription = "倍数 ${formatPlayerSpeed(speed)}" }) {

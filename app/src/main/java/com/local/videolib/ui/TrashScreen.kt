@@ -2,11 +2,11 @@ package com.local.videolib.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,8 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -50,6 +52,7 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
     val context = LocalContext.current
     val repository = remember { VideoRepository.getInstance(context) }
     val haze = rememberHazeState()
+    val editPillBottomSpacing = dimensionResource(R.dimen.trash_edit_pill_bottom_spacing)
     val list = rememberLazyListState()
     val videos = manager.trash
     var selecting by remember { mutableStateOf(false) }
@@ -66,57 +69,77 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
     val toolbarWidth by animateDpAsState(if (selecting) 116.dp else 76.dp, tween(220), label = "trashToolbarWidth")
     val allSelected = videos.isNotEmpty() && selected.containsAll(videos.map { it.uriString })
 
-    Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize().hazeSource(haze), color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(state = list, contentPadding = PaddingValues(bottom = 118.dp)) {
-                    item(key = "title") {
-                        LibraryTitleHeader("回收站", "${videos.size} 个视频", reserveBackSpace = !selecting,
-                            selectionTitle = if (selecting) "${selected.size} 已选择" else null)
-                    }
-                    item(key = "info") {
-                        Text("视频会在系统规定的到期时间后自动清理", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
-                    }
-                    items(videos, key = { it.uriString }) { video ->
-                        TrashVideoRow(video, repository, selecting, video.uriString in selected) { toggle(video) }
-                    }
-                }
-                if (videos.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (manager.trashLoading) CircularProgressIndicator()
-                    else Text("回收站为空", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OneUiCollapsingPage(
+        title = if (selecting) "${selected.size} 已选择" else "回收站",
+        subtitle = if (selecting) "" else "${videos.size} 个视频",
+        pageKey = "trash",
+        scrollOffset = { if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset },
+        onBack = if (selecting) null else onBack,
+        hazeState = haze,
+        scrollState = if (videos.isEmpty()) null else list,
+        actions = {
+            LibraryPillSurface(haze, ContinuousRoundedShape(22.dp), Modifier.width(toolbarWidth).height(44.dp),
+                shadowElevation = elevation.dp) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    if (selecting) LibrarySelectionTools(allSelected, {
+                        selected = if (allSelected) emptySet() else videos.mapTo(HashSet()) { it.uriString }
+                    }, ::cancelSelection)
+                    else Text("选择", color = animateGrayColor(Color.Black.copy(alpha = if (videos.isEmpty()) 0.3f else 1f)).value,
+                        fontSize = 14.sp, modifier = Modifier.clickable(enabled = videos.isNotEmpty()) {
+                            selecting = true
+                        }.padding(horizontal = 12.dp, vertical = 10.dp))
                 }
             }
-        }
-        if (!selecting) Box(Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .padding(start = 16.dp, top = 12.dp)) { LibraryBackPill(haze, elevation.dp, onBack) }
-
-        LibraryPillSurface(haze, ContinuousRoundedShape(22.dp), Modifier.align(Alignment.TopEnd)
-            .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 12.dp, end = 16.dp)
-            .width(toolbarWidth).height(44.dp), shadowElevation = elevation.dp) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                if (selecting) LibrarySelectionTools(allSelected, {
-                    selected = if (allSelected) emptySet() else videos.mapTo(HashSet()) { it.uriString }
-                }, ::cancelSelection)
-                else Text("选择", color = animateGrayColor(Color.Black.copy(alpha = if (videos.isEmpty()) 0.3f else 1f)).value, fontSize = 14.sp,
-                    modifier = Modifier.clickable(enabled = videos.isNotEmpty()) { selecting = true }.padding(horizontal = 12.dp, vertical = 10.dp))
+        },
+    ) { headerPadding ->
+        Box(Modifier.fillMaxSize()) {
+            Surface(Modifier.fillMaxSize().hazeSource(haze), color = MaterialTheme.colorScheme.surface) {
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(state = list, contentPadding = PaddingValues(bottom = 118.dp)) {
+                        item(key = "header") { OneUiHeaderSpacer(headerPadding) }
+                        item(key = "info") {
+                            Text("视频会在系统规定的到期时间后自动清理", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+                        }
+                        items(videos, key = { it.uriString }) { video ->
+                            TrashVideoRow(video, repository, selecting, video.uriString in selected) { toggle(video) }
+                        }
+                    }
+                    if (videos.isEmpty()) OneUiEmptyContent(Modifier.fillMaxSize()) {
+                        if (manager.trashLoading) OneUiLoadingIndicator()
+                        else Text("回收站为空", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-        }
-        AnimatedVisibility(selecting, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 6 },
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 6 }) {
-            LibraryPillSurface(haze, ContinuousRoundedShape(36.dp), Modifier.width(EditPillWidth).height(EditPillHeight)) {
-                val enabled = selected.isNotEmpty() && !manager.busy && manager.systemRequest == null
-                EditPillContent(listOf(
-                    EditPillAction("恢复", R.drawable.ic_lucide_reset, enabled) {
-                        manager.request(SystemMediaAction.RESTORE, videos.filter { it.uriString in selected })
-                    },
-                    EditPillAction("永久删除", R.drawable.ic_lucide_trash, enabled) {
-                        manager.dialog = ManagementDialog.DeleteForever(videos.filter { it.uriString in selected })
-                    },
-                ))
+            AnimatedVisibility(selecting, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = editPillBottomSpacing),
+                enter = slideInVertically(tween(240)) { it / 6 },
+                exit = slideOutVertically(tween(180)) { it / 6 },
+            ) {
+                // Fade the material separately so a rectangular alpha layer cannot clip its outer shadow.
+                val opacity by transition.animateFloat(
+                    transitionSpec = { tween(if (targetState == EnterExitState.Visible) 200 else 140) },
+                    label = "trashEditPillOpacity",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                LibraryPillSurface(
+                    haze, ContinuousRoundedShape(36.dp), Modifier.width(EditPillWidth).height(EditPillHeight),
+                    opacity = opacity,
+                ) {
+                    val selectedVideos = remember(videos, selected) { videos.filter { it.uriString in selected } }
+                    val enabled = selectedVideos.isNotEmpty() && !manager.busy && manager.systemRequest == null
+                    Box(Modifier.matchParentSize().graphicsLayer { alpha = opacity }) {
+                        EditPillContent(listOf(
+                            EditPillAction("恢复", R.drawable.ic_lucide_reset, enabled) {
+                                manager.dialog = ManagementDialog.TrashConfirmation(SystemMediaAction.RESTORE, selectedVideos)
+                            },
+                            EditPillAction("永久删除", R.drawable.ic_lucide_trash, enabled) {
+                                manager.dialog = ManagementDialog.TrashConfirmation(SystemMediaAction.DELETE, selectedVideos)
+                            },
+                        ))
+                    }
+                }
             }
         }
     }
@@ -127,7 +150,9 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
 @Composable
 private fun TrashVideoRow(video: VideoItem, repository: VideoRepository, selecting: Boolean, selected: Boolean, onToggle: () -> Unit) {
     val thumbnail by rememberVideoThumbnail(repository, video, 300)
-    Row(Modifier.fillMaxWidth().semantics { this.selected = selected }.combinedClickable(onClick = onToggle, onLongClick = onToggle)
+    val selectionColor by animateGrayColor(MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.12f else 0f))
+    Row(Modifier.fillMaxWidth().semantics { this.selected = selected }.background(selectionColor)
+        .combinedClickable(onClick = onToggle, onLongClick = onToggle)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(88.dp).height(50.dp).clip(ContinuousRoundedShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center) {
@@ -144,3 +169,4 @@ private fun TrashVideoRow(video: VideoItem, repository: VideoRepository, selecti
         }
     }
 }
+

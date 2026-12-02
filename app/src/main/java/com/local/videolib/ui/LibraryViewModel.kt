@@ -289,8 +289,8 @@ class LibraryViewModel(
         selection = LibrarySelection.toggleAll(selection, filteredVideoIds)
     }
 
-    fun selectedUris(): List<Uri> =
-        filteredVideos.filter { selection.contains(it.id) }.map { it.uri }
+    fun selectedVideos(): List<VideoItem> =
+        filteredVideos.filter { selection.contains(it.id) }
 
     fun urisInFolder(folderId: Long): List<Uri> =
         projection.videosByFolder[folderId].orEmpty().map { it.uri }

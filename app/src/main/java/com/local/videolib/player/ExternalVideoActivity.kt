@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import com.local.videolib.data.PrefsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,18 +21,23 @@ class ExternalVideoActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             try {
-                val title = withContext(Dispatchers.IO) {
+                val (title, mime) = withContext(Dispatchers.IO) {
                     val mime = contentResolver.getType(uri) ?: intent.type
                     require(ExternalVideoPolicy.accepts(intent.action, uri.scheme, uri.authority, mime))
                     contentResolver.openAssetFileDescriptor(uri, "r").use { requireNotNull(it) }
-                    runCatching {
+                    val title = runCatching {
                         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                             if (it.moveToFirst()) it.getString(0)?.take(256) else null
                         }
                     }.getOrNull() ?: "视频"
+                    title to requireNotNull(mime)
                 }
                 // https://developer.android.com/guide/components/intents-filters#GrantPermissions
-                startActivity(PlayerActivity.externalIntent(this@ExternalVideoActivity, uri, title))
+                if (PrefsStore(this@ExternalVideoActivity).useSamsungVideoPlayer) {
+                    SamsungVideoPlayer.open(this@ExternalVideoActivity, uri, mime)
+                } else {
+                    startActivity(PlayerActivity.externalIntent(this@ExternalVideoActivity, uri, title))
+                }
                 finish()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { unavailable() }

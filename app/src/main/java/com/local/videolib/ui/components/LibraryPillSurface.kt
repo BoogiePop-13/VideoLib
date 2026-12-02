@@ -24,7 +24,8 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 
 internal val LibraryPillSelectionColor = Color.Black.copy(alpha = 0.06f)
-internal val LibraryPillBackgroundColor = Color.White.copy(alpha = 0.40f)
+// A 40% white base and a 65% white overlay combine to 79% opacity.
+internal val LibraryPillBackgroundColor = Color.White.copy(alpha = 0.79f)
 internal val LibraryPillHazeStyle = HazeStyle(
     backgroundColor = Color.Transparent,
     tint = null,
@@ -42,12 +43,16 @@ internal fun LibraryPillSurface(
     morphState: PillMenuMorphState? = null,
     morphExpanded: Boolean = false,
     captureMorphContent: Boolean = true,
+    backgroundColor: Color = LibraryPillBackgroundColor,
+    blurOpacity: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (morphState != null) SideEffect {
         morphState.sourceElevation = shadowElevation
         morphState.sourceOpacity = opacity
         morphState.sourceShape = shape
+        morphState.sourceBackgroundColor = backgroundColor
+        morphState.sourceBlurOpacity = blurOpacity
     }
     // 阴影用颜色 alpha 同步淡出；降低 elevation 会留下突然变深的贴地阴影。
     Surface(
@@ -72,12 +77,12 @@ internal fun LibraryPillSurface(
                     .hazeEffect(
                         state = hazeState,
                         style = LibraryPillHazeStyle,
-                    ) { alpha = opacity },
+                    ) { alpha = opacity * blurOpacity },
             )
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(LibraryPillBackgroundColor.copy(alpha = LibraryPillBackgroundColor.alpha * opacity)),
+                    .background(backgroundColor.copy(alpha = backgroundColor.alpha * opacity)),
             )
             CompositionLocalProvider(LocalIndication provides GrayIndication(Color.Black)) {
                 if (morphState != null && captureMorphContent) {

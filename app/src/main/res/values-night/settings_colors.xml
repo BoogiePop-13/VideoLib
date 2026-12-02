@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="library_splash_background">@android:color/black</color>
+    <color name="settings_accent">@android:color/system_accent1_200</color>
+    <color name="settings_on_accent">@android:color/system_accent1_800</color>
+    <color name="settings_fixed_accent">@color/videolib_fixed_blue_dark</color>
+    <color name="settings_on_fixed_accent">@color/videolib_on_fixed_blue_dark</color>
+</resources>

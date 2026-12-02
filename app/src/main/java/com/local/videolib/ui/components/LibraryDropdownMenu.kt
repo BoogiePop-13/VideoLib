@@ -133,6 +133,7 @@ internal fun LibraryDropdownMenuItem(
     pillStyle: Boolean = false,
     enabled: Boolean = true,
     contentColor: Color = Color.Unspecified,
+    horizontalPadding: Dp = 18.dp,
     onClick: () -> Unit,
 ) {
     val actionDispatcher = LocalPillMenuAction.current
@@ -143,8 +144,8 @@ internal fun LibraryDropdownMenuItem(
     )
     val textColor by animateGrayColor(when {
         contentColor != Color.Unspecified -> contentColor
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
         pillStyle -> Color.Black.copy(alpha = if (enabled) 1f else 0.3f)
-        selected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     })
     val feedbackColor = if (pillStyle) Color.Black else MaterialTheme.colorScheme.onSurface
@@ -168,7 +169,7 @@ internal fun LibraryDropdownMenuItem(
                     if (color.alpha > 0f) drawPath(selectionPath, color)
                 }
             },
-        contentPadding = PaddingValues(horizontal = 18.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding),
         text = {
             Text(
                 text = text,
