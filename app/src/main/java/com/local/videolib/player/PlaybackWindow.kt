@@ -36,6 +36,7 @@ internal fun Player.resumeVideo() {
     when (playbackState) {
         Player.STATE_IDLE -> prepare()
         Player.STATE_ENDED -> seekTo(0L)
+        Player.STATE_READY, Player.STATE_BUFFERING -> Unit
     }
     play()
 }

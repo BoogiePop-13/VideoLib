@@ -41,6 +41,55 @@ class LibraryScopeTest {
         assertTrue(vm.selectedVideos().isEmpty())
     }
 
+    @Test fun selectionAndEditModeStayTogetherWhenTheScreenRebindsOrTheDirectoryDisappears() {
+        val item = row(12)
+        vm.applyProjection(builder.build(LibraryProjectionInput(listOf(item))))
+        val folder = vm.filteredFolders.single()
+        vm.edit.startFolder(folder.id)
+        assertTrue(vm.edit.folderSelecting)
+        vm.clearSelection()
+        vm.openFolder(folder)
+        vm.toggle(item)
+        assertTrue(vm.edit.videoSelecting)
+        assertFalse(vm.edit.folderSelecting)
+        vm.toggle(item)
+        assertTrue(vm.edit.videoSelecting)
+        vm.toggle(item)
+        vm.applyProjection(builder.build(LibraryProjectionInput(emptyList())))
+        assertNull(vm.currentFolder)
+        assertFalse(vm.edit.videoSelecting)
+        assertTrue(vm.selection.isEmpty())
+    }
+
+    @Test fun aRemovedFolderCannotReselectItselfWhenItsContentsReappear() {
+        val input = LibraryProjectionInput(listOf(row(23)))
+        vm.applyProjection(builder.build(input))
+        vm.edit.startFolder(1L)
+        vm.applyProjection(builder.build(input.copy(videos = emptyList())))
+        vm.applyProjection(builder.build(input))
+        assertTrue(vm.edit.folderSelection.isEmpty())
+        vm.clearSelection()
+        assertFalse(vm.edit.folderSelecting)
+    }
+
+    @Test fun hidingManyFoldersWritesOnceWithoutDroppingEarlierChoices() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("hidden_folders", android.content.Context.MODE_PRIVATE)
+        val updates = mutableListOf<String>()
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> updates += key.orEmpty() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            val input = LibraryProjectionInput((1L..100L).map { row(it, folder = it) })
+            vm.applyProjection(builder.build(input))
+            vm.setFoldersHidden(vm.filteredFolders.take(1), true)
+            vm.setFoldersHidden(vm.filteredFolders.drop(1), true)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(2, updates.size)
+            assertEquals((1L..100L).toSet(), vm.hiddenIds)
+            vm.setFoldersHidden(vm.filteredFolders.drop(1), false)
+            assertEquals(setOf(vm.filteredFolders.first().id), vm.hiddenIds)
+        } finally { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     @Test fun aFolderNameDoesNotFilterItsFiles() {
         val rows = (1L..6L).map { row(it) }
         vm.applyProjection(builder.build(LibraryProjectionInput(rows, folderQuery = "Camera")))

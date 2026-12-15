@@ -1,6 +1,11 @@
 package com.local.videolib.ui.settings
 
 import android.graphics.Color
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.res.use
+import com.local.videolib.ui.components.headerAccent
+import com.local.videolib.ui.components.readableGlassAccent
 import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
@@ -26,6 +31,10 @@ import dev.oneuiproject.oneui.design.R as OneUiR
 internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
     private var bottomInset = 0
     private val accentColor = root.context.oneUiAccentColor()
+    private val primary = ComposeColor(accentColor)
+    private val glassIcon = root.context.obtainStyledAttributes(intArrayOf(R.attr.videoLibOnAccent)).use {
+        readableGlassAccent(primary, ComposeColor(it.getColor(0, Color.WHITE)), 3f)
+    }
     private val navigationIcon = root.toolbar.navigationIcon
     private val backButton = root.toolbar.children.filterIsInstance<ImageButton>().firstOrNull {
         it.drawable === root.toolbar.navigationIcon
@@ -221,6 +230,10 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
                 glass.pillFraction = fraction
                 val titleAlpha = ((1f - fraction) * 255f).roundToInt()
                 if (appliedTitleAlpha != titleAlpha) {
+                    val tint = headerAccent(primary, glassIcon, fraction).toArgb()
+                    if (backButton != null && backButton.imageTintList?.defaultColor != tint) {
+                        backButton.imageTintList = ColorStateList.valueOf(tint)
+                    }
                     // SESL owns view alpha. Text color handles the compact header's content overlap.
                     for ((title, colors) in titleColors) {
                         val faded = if (titleAlpha == 255) colors else colors.withAlpha(

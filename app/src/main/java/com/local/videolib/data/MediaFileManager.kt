@@ -92,7 +92,8 @@ class MediaFileManager(context: Context) {
                 val target = MediaPaths.path(path)
                 require(target != video.relativePath) { "文件夹位置未改变" }
                 val (directory, name) = available(video, volume, target)
-                update(video, MediaPaths.videoName(name, video.name), target) {
+                require(MediaPaths.videoName(name, video.name) == name) { "请先检查视频名称" }
+                update(video, name, target) {
                     directory.record(name)
                     onCommitted()
                 }

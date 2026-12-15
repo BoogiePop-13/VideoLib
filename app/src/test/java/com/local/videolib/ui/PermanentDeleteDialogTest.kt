@@ -34,6 +34,53 @@ class PermanentDeleteDialogTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun folderRemovalExplainsTheScopeAndStillRequiresAConfirmClick() {
+        val activity = controller.get()
+        var applied = 0
+        var dismissed = 0
+        val dialog = createRemoveFoldersDialog(activity, 6, { applied++ }, { dismissed++ })
+        dialog.show()
+        try {
+            assertAlignedWithEditPill(dialog)
+            val message = requireNotNull(dialog.findViewById<android.widget.TextView>(android.R.id.message))
+            assertTrue(message.text.contains("6 个视频"))
+            assertTrue(message.text.contains("照片"))
+            assertEquals(0, applied)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, dismissed)
+            assertEquals(0, applied)
+        } finally { dialog.dismiss() }
+    }
+
+    @Test fun emptyFolderConfirmationOnlyRemovesItsRecord() {
+        val dialog = createRemoveFoldersDialog(controller.get(), 0, {}, {})
+        dialog.show()
+        try {
+            assertEquals("移除", dialog.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+            assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message)!!.text.contains("仅移除"))
+        } finally { dialog.dismiss() }
+    }
+
+    @Test fun processingUsesTheGlassWithAnIndeterminateOneUiIndicator() {
+        val dialog = createMediaBusyDialog(controller.get())
+        dialog.show()
+        try {
+            val window = requireNotNull(dialog.window)
+            assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+            val bar = window.decorView.findViewWithText("正在加载")
+            assertTrue(bar is androidx.appcompat.widget.SeslProgressBar && bar.isIndeterminate)
+        } finally { dialog.dismiss() }
+    }
+
+    private fun android.view.View.findViewWithText(description: String): android.view.View? {
+        if (contentDescription == description) return this
+        if (this is android.view.ViewGroup) {
+            for (index in 0 until childCount) getChildAt(index).findViewWithText(description)?.let { return it }
+        }
+        return null
+    }
+
     @Test fun nativeConfirmationDimsOnlyTheWindowBehindItAndUsesTheSettingsAccent() {
         val activity = controller.get()
         var confirmed = 0
@@ -96,6 +143,8 @@ class PermanentDeleteDialogTest {
             dialog.context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground)).use {
                 requireNotNull(it.getDrawable(0)).getPadding(expectedInsets)
             }
+            // The public settings theme supplies the other three sides. The edit pill owns the bottom.
+            expectedInsets.bottom = activity.resources.getDimensionPixelSize(R.dimen.trash_edit_pill_bottom_spacing)
             val actualInsets = Rect()
             requireNotNull(window.decorView.background).getPadding(actualInsets)
             assertEquals(expectedInsets, actualInsets)

@@ -51,8 +51,4 @@
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
     </style>
-
-    <style name="ThemeOverlay.VideoLib.TrashDialog" parent="ThemeOverlay.VideoLib.Settings.AlertDialog">
-        <item name="android:windowBackground">@drawable/trash_dialog_inset_background</item>
-    </style>
 </resources>

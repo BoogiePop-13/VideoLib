@@ -60,8 +60,6 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
         private set
     var busy by mutableStateOf(false)
         private set
-    var progress by mutableStateOf("")
-        private set
     var message by mutableStateOf<String?>(null)
     var libraryRevision by mutableIntStateOf(0)
         private set
@@ -139,8 +137,8 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
     }
 
     private fun runOperation(block: suspend () -> Unit) {
+        if (busy || systemRequest != null) return
         dialog = null
-        progress = ""
         message = null
         transferTask = null
         transferReport = null

@@ -144,7 +144,7 @@ internal fun LibraryDropdownMenuItem(
     )
     val textColor by animateGrayColor(when {
         contentColor != Color.Unspecified -> contentColor
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
+        selected -> glassAccent().copy(alpha = if (enabled) 1f else 0.3f)
         pillStyle -> Color.Black.copy(alpha = if (enabled) 1f else 0.3f)
         else -> MaterialTheme.colorScheme.onSurface
     })

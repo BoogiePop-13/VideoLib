@@ -127,7 +127,7 @@ class LibraryViewModel(
     internal fun applyProjection(updated: LibraryProjection) {
         projection = updated
         if (openFolderId != null && currentFolder == null) closeFolder()
-        selection = selection.intersect(filteredVideoIds)
+        edit.retainAvailable(filteredVideoIds, filteredFolderIds)
         loadedOnce = true
         loading = false
     }
@@ -159,8 +159,8 @@ class LibraryViewModel(
         else -> videoSearch
     }
 
-    var selection by mutableStateOf<Set<String>>(emptySet())
-        private set
+    internal val edit = LibraryEditSession()
+    val selection: Set<String> get() = edit.videos
 
     private var openFolderId by mutableStateOf(state.get<Long>(KEY_FOLDER))
     val currentFolder: FolderItem? get() = openFolderId?.let(projection.foldersById::get)
@@ -275,15 +275,15 @@ class LibraryViewModel(
     fun toggle(item: VideoItem) {
         val key = item.uriString
         if (key !in filteredVideoIds) return
-        selection = if (key in selection) selection - key else selection + key
+        edit.toggleVideo(key)
     }
 
     fun clearSelection() {
-        selection = emptySet()
+        edit.clear()
     }
 
     fun toggleSelectAll() {
-        selection = LibrarySelection.toggleAll(selection, filteredVideoIds)
+        edit.toggleAllVideos(filteredVideoIds)
     }
 
     fun selectedVideos(): List<VideoItem> =
@@ -303,13 +303,11 @@ class LibraryViewModel(
         prefs.showHiddenFolders = showHidden
     }
 
-    fun hideFolder(folder: FolderItem) {
-        hiddenIds = hiddenStore.update { it + folder.id }
-        if (openFolderId == folder.id) closeFolder()
-    }
-
-    fun unhideFolder(folder: FolderItem) {
-        hiddenIds = hiddenStore.update { it - folder.id }
+    fun setFoldersHidden(folders: List<FolderItem>, hidden: Boolean) {
+        val ids = folders.mapTo(HashSet()) { it.id }
+        if (ids.isEmpty()) return
+        hiddenIds = hiddenStore.update { if (hidden) it + ids else it - ids }
+        if (hidden && openFolderId in ids) closeFolder()
     }
 
     // Start only after every Compose state read by snapshotFlow has been initialized.

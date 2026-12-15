@@ -146,24 +146,7 @@ private fun VideoCell(
 
         Box(Modifier.matchParentSize().background(selectionColor))
 
-        // 继续播放进度条
-        if (resumeMs > 0L && item.durationMs > 0L) {
-            val fraction = (resumeMs.toFloat() / item.durationMs).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.Black.copy(alpha = 0.35f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(fraction)
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-            }
-        }
+        VideoResumeProgress(resumeMs, item.durationMs, Modifier.align(Alignment.BottomStart))
 
         if (selectionMode) {
             SelectionCircle(

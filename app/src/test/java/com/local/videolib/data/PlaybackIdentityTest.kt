@@ -57,6 +57,27 @@ class PlaybackIdentityTest {
         assertEquals(1f, PlaybackMemoryStore(memory).preference(primary.uriString).speed)
     }
 
+    @Test fun legacyHistoryFromAnUnmountedCardIsRecoveredOnlyWhenVisible() {
+        positions.edit().putLong("pos_7", 30000).putLong("pos_10", 21000).apply()
+        memory.edit().putInt("fit:7", 3).apply()
+        val other = primary.copy(id = 10, uriString = primary.uriString.dropLast(1) + "10")
+        migratePlaybackHistory(app, listOf(other), fullAccess = true)
+        prefs.clearResumePosition(other.uriString)
+        migratePlaybackHistory(app, listOf(other, second), fullAccess = true)
+        assertEquals(30000, prefs.resumePosition(second.uriString))
+        assertEquals(0, prefs.resumePosition(other.uriString))
+        assertEquals(3, memory.getInt("fit:" + second.uriString, -1))
+    }
+
+    @Test fun resolvingAMissingRowCannotReassignAPreviouslyAmbiguousOne() {
+        positions.edit().putLong("pos_7", 30000).putLong("pos_10", 21000).apply()
+        migratePlaybackHistory(app, listOf(primary, second), fullAccess = true)
+        val other = primary.copy(id = 10, uriString = primary.uriString.dropLast(1) + "10")
+        migratePlaybackHistory(app, listOf(primary, other), fullAccess = true)
+        assertEquals(mapOf(other.uriString to 21000L), prefs.allResumePositions())
+        assertTrue(positions.contains("pos_7"))
+    }
+
     @Test fun matchingRowNumbersHaveIndependentPositionsAndCacheEntries() {
         prefs.saveResumePosition(primary.uriString, 10000)
         prefs.saveResumePosition(second.uriString, 13000)

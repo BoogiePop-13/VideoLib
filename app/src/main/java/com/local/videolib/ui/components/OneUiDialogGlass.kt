@@ -18,6 +18,7 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -31,14 +32,22 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import kotlin.math.roundToInt
 
-internal fun AlertDialog.useOneUiDialogGlass() {
+internal fun AlertDialog.useOneUiDialogGlass(bottomInsetPx: Int? = null) {
     seslSetBackgroundBlurEnabled(false)
     val dialogWindow = window ?: return
     val hostWindow = context.hostActivity()?.window ?: return
     if (hostWindow === dialogWindow) return
-    val nativeBackground = context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground)).use {
+    val themedBackground = context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground)).use {
         it.getDrawable(0)?.mutate()
     } ?: return
+    // Keep the native shape and device-dependent side padding. Only align the bottom with the edit pill.
+    val nativeBackground = if (bottomInsetPx == null) themedBackground else {
+        val padding = Rect().also { themedBackground.getPadding(it) }
+        val content = (themedBackground as? InsetDrawable)?.drawable ?: themedBackground
+        val inner = Rect().also { content.getPadding(it) }
+        InsetDrawable(content, padding.left - inner.left, padding.top - inner.top,
+            padding.right - inner.right, bottomInsetPx - inner.bottom)
+    }
     val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val veil = ColorUtils.setAlphaComponent(
         if (night) context.nativeDialogDarkColor() else Color.WHITE,

@@ -17,7 +17,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -40,6 +39,7 @@ import com.local.videolib.ui.theme.VideoLibTheme
 /** The library's two tabs share the enclosing floating glass surface. */
 @Composable
 internal fun LibraryTabPill(pager: PagerState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val selectedTint = glassAccent()
     val selected by remember(pager) { derivedStateOf { pager.targetPage } }
     Box(modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.width(232.dp).height(56.dp).padding(6.dp)) {
@@ -54,7 +54,7 @@ internal fun LibraryTabPill(pager: PagerState, onSelect: (Int) -> Unit, modifier
             Row(Modifier.fillMaxSize().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("视频", "文件夹").forEachIndexed { page, label ->
                     val active = selected == page
-                    val tint by animateGrayColor(if (active) MaterialTheme.colorScheme.primary else Color.Black)
+                    val tint by animateGrayColor(if (active) selectedTint else Color.Black)
                     Box(Modifier.width(itemWidth).fillMaxHeight().testTag("library-tab-$page")
                         .clip(ContinuousRoundedShape(22.dp))
                         .selectable(active, role = Role.Tab, interactionSource = null, indication = null,

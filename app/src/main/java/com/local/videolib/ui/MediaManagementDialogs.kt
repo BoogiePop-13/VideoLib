@@ -1,15 +1,12 @@
 package com.local.videolib.ui
 
 import android.app.Activity
-import android.content.Context
 import android.provider.MediaStore
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog as AppCompatAlertDialog
-import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -21,7 +18,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -66,8 +62,7 @@ import com.local.videolib.ui.components.GrayIndication
 import com.local.videolib.ui.components.LibraryPillBackgroundColor
 import com.local.videolib.ui.components.LibraryPillHazeStyle
 import com.local.videolib.ui.components.OneUiDialogNameField
-import com.local.videolib.ui.components.useOneUiDialogGlass
-import com.local.videolib.ui.theme.oneUiSettingsTheme
+import com.local.videolib.ui.components.glassAccent
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
@@ -129,12 +124,13 @@ fun MediaManagementDialogs(
                 .getOrElse { manager.message = it.message; return@DestinationDialog }
             manager.transfer(current.videos, current.folders, volume, path, current.copy)
         }
-        is ManagementDialog.RemoveFolders -> AlertDialog(
-            onDismissRequest = { manager.dialog = null }, title = { Text("移入回收站") },
-            text = { Text("将所选文件夹中的 ${current.videos.size} 个视频移入系统回收站。照片和其他文件保留；空文件夹仅移除本应用的记录。") },
-            confirmButton = { TextButton(onClick = { manager.request(SystemMediaAction.TRASH, current.videos, current.folders) }) { Text("继续") } },
-            dismissButton = { TextButton(onClick = { manager.dialog = null }) { Text("取消") } },
-        )
+        is ManagementDialog.RemoveFolders -> DisposableEffect(context, current, manager) {
+            val dialog = createRemoveFoldersDialog(context, current.videos.size,
+                onConfirm = { manager.request(SystemMediaAction.TRASH, current.videos, current.folders) },
+                onCancel = { manager.dialog = null })
+            dialog.show()
+            onDispose { dialog.dismiss() }
+        }
         is ManagementDialog.TrashConfirmation -> DisposableEffect(context, current, manager) {
             val dialog = createTrashActionDialog(
                 context = context,
@@ -149,38 +145,21 @@ fun MediaManagementDialogs(
         null -> Unit
     }
     TransferTaskDialogs(manager, hazeState)
-    if (manager.busy && manager.transferTask == null) AlertDialog(
-        onDismissRequest = {}, title = { Text("正在处理") },
-        text = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            CircularProgressIndicator(Modifier.size(28.dp)); Text(manager.progress.ifEmpty { "请稍候…" })
-        } }, confirmButton = {},
-    )
-}
-
-internal fun createTrashActionDialog(
-    context: Context,
-    action: SystemMediaAction,
-    videoCount: Int,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
-): AppCompatAlertDialog {
-    val (label, message) = when (action) {
-        SystemMediaAction.RESTORE -> "恢复" to "视频将移出回收站。"
-        SystemMediaAction.DELETE -> "永久删除" to "此操作无法恢复。"
-        else -> error("Invalid trash confirmation action: $action")
-    }
-    val themedContext = ContextThemeWrapper(context, context.oneUiSettingsTheme())
-    return AppCompatAlertDialog.Builder(themedContext, R.style.ThemeOverlay_VideoLib_TrashDialog)
-        .setTitle("$label $videoCount 个视频？")
-        .setMessage(message)
-        .setNegativeButton("取消") { _, _ -> onCancel() }
-        .setPositiveButton(label) { _, _ -> onConfirm() }
-        .setOnCancelListener { onCancel() }
-        .create()
-        .apply {
-            setCanceledOnTouchOutside(true)
-            useOneUiDialogGlass()
+    if (manager.busy && manager.transferTask == null) {
+        // Avoid flashing a modal for operations that finish in a few frames.
+        LaunchedEffect(manager) {
+            kotlinx.coroutines.delay(180)
+            if (manager.busy && manager.transferTask == null) {
+                val dialog = createMediaBusyDialog(context)
+                try {
+                    dialog.show()
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    dialog.dismiss()
+                }
+            }
         }
+    }
 }
 
 @Composable
@@ -379,7 +358,7 @@ private fun DestinationFormAction(label: String, enabled: Boolean, modifier: Mod
 // The shared white glass stays light in dark mode, so use the darker tone of its accent.
 @Composable
 private fun destinationFormAccent(): Color =
-    if (isSystemInDarkTheme()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+    glassAccent()
 
 private data class Destination(val volume: String, val path: String)
 
