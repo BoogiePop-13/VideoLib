@@ -16,6 +16,7 @@ internal class VideoPreviewRepository(context: Context, private val uri: Uri?) {
     private var retriever: MediaMetadataRetriever? = null
     private var sourceFailed = false
     private var durationMs = 0L
+    private var broadWarmupRequested = false
     private val engine = SeekPreviewEngine<Bitmap>(scope, ::read, dispose = { runCatching { retriever?.release() }; retriever = null })
     val frame = engine.frame
 
@@ -34,18 +35,24 @@ internal class VideoPreviewRepository(context: Context, private val uri: Uri?) {
 
     fun warm(durationMs: Long, positionMs: Long) {
         this.durationMs = durationMs
-        engine.prefetch(previewWarmPositions(durationMs, positionMs))
+        engine.prefetch(nearbyPreviewPositions(durationMs, positionMs))
     }
     fun request(positionMs: Long) {
         engine.request(positionMs)
         if (durationMs > 0) {
-            val last = durationMs - 1
-            val center = positionMs.coerceIn(0, last)
-            engine.prefetch(listOf((center - 1000).coerceAtLeast(0), (center.coerceAtMost(Long.MAX_VALUE - 1000) + 1000).coerceAtMost(last)), priority = true)
+            val nearby = nearbyPreviewPositions(durationMs, positionMs)
+            engine.prefetch(nearby.drop(1), priority = true)
+            if (!broadWarmupRequested) {
+                broadWarmupRequested = true
+                engine.prefetch(previewWarmPositions(durationMs, positionMs).drop(nearby.size))
+            }
         }
     }
     fun nearest(positionMs: Long) = engine.nearest(positionMs)
-    fun deactivate() = engine.deactivate()
-    fun setActive(active: Boolean) = engine.setActive(active)
+    fun deactivate() { broadWarmupRequested = false; engine.deactivate() }
+    fun setActive(active: Boolean) {
+        if (!active) broadWarmupRequested = false
+        engine.setActive(active)
+    }
     fun close() { engine.close(); scope.cancel() }
 }

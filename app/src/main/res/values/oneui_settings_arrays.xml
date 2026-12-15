@@ -11,7 +11,7 @@
         <item>2</item>
     </string-array>
     <string-array name="settings_sort_entries">
-        <item>最近添加</item>
+        <item>最近修改</item>
         <item>名称</item>
         <item>大小</item>
         <item>时长</item>

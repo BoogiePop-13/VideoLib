@@ -32,6 +32,7 @@ class MediaFileManager(context: Context) {
             MediaStore.Files.getContentUri(volume), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
             "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(path), null,
         )?.use { cursor -> while (cursor.moveToNext()) names += cursor.getString(0).orEmpty() }
+            ?: error("无法检查目标文件夹")
         return names
     }
 
@@ -44,6 +45,10 @@ class MediaFileManager(context: Context) {
         require(path != video.relativePath || name != video.name) { "名称和位置未改变" }
         require(names(video.volumeName, path).none { it.equals(name, true) &&
             !(path == video.relativePath && it == video.name) }) { "目标目录已有同名文件，请换个名称" }
+        update(video, name, path, onCommitted)
+    }
+
+    private suspend fun update(video: VideoItem, name: String, path: String, onCommitted: () -> Unit) {
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             check(resolver.update(video.uri, ContentValues().apply {
@@ -54,20 +59,61 @@ class MediaFileManager(context: Context) {
         }
     }
 
-    suspend fun move(video: VideoItem, volume: String, path: String, onCommitted: () -> Unit = {}) {
-        require(volume == video.volumeName) { "移动暂不支持跨存储设备，请先复制" }
-        val destination = withContext(Dispatchers.IO) {
-            MediaPaths.availableName(video.name, names(volume, path))
+    internal fun newBatch() = Batch()
+
+    /** A retry always gets a fresh directory snapshot. Recheck the candidate before each write. */
+    internal inner class Batch {
+        private val directories = mutableMapOf<Pair<String, String>, DestinationNames>()
+
+        private suspend fun available(video: VideoItem, volume: String, path: String): Pair<DestinationNames, String> {
+            val directory = directories.getOrPut(volume to path) { DestinationNames(names(volume, path)) }
+            requireUnchanged(video)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val candidate = directory.candidate(video.name)
+                val exists = try {
+                    resolver.query(
+                        MediaStore.Files.getContentUri(volume), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                        "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? COLLATE NOCASE",
+                        arrayOf(path, candidate), null,
+                    )?.use { it.moveToFirst() } ?: error("无法检查目标文件名")
+                } catch (_: IllegalArgumentException) {
+                    // Providers with a stricter selection grammar still get a full conflict check.
+                    names(volume, path).any { it.equals(candidate, ignoreCase = true) }
+                }
+                if (!exists) return directory to candidate
+                directory.record(candidate)
+            }
         }
-        change(VideoChange(video, destination, path), onCommitted)
+
+        suspend fun move(video: VideoItem, volume: String, path: String, onCommitted: () -> Unit = {}) =
+            withContext(Dispatchers.IO) {
+                require(volume == video.volumeName) { "移动暂不支持跨存储设备，请先复制" }
+                val target = MediaPaths.path(path)
+                require(target != video.relativePath) { "文件夹位置未改变" }
+                val (directory, name) = available(video, volume, target)
+                update(video, MediaPaths.videoName(name, video.name), target) {
+                    directory.record(name)
+                    onCommitted()
+                }
+            }
+
+        suspend fun copy(video: VideoItem, volume: String, destination: String,
+                         onProgress: (Long) -> Unit = {}, onCommitted: () -> Unit = {}) =
+            withContext(Dispatchers.IO) {
+                val path = MediaPaths.path(destination)
+                val (directory, name) = available(video, volume, path)
+                currentCoroutineContext().ensureActive()
+                copyTo(video, volume, path, name, onProgress) {
+                    directory.record(name)
+                    onCommitted()
+                }
+            }
     }
 
     // Publish only after a complete copy. Never modify or delete the source.
-    // https://developer.android.com/training/data-storage/shared/media#toggle-pending-status
-    suspend fun copy(video: VideoItem, volume: String, destination: String, onProgress: (Long) -> Unit = {}, onCommitted: () -> Unit = {}) = withContext(Dispatchers.IO) {
-        val path = MediaPaths.path(destination)
-        requireUnchanged(video)
-        val name = MediaPaths.availableName(video.name, names(volume, path))
+    private suspend fun copyTo(video: VideoItem, volume: String, path: String, name: String,
+                               onProgress: (Long) -> Unit, onCommitted: () -> Unit) {
         val created = resolver.insert(MediaStore.Video.Media.getContentUri(volume), ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.RELATIVE_PATH, path)

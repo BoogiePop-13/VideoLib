@@ -97,7 +97,11 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
         val request = systemRequest ?: return
         if (!approved) {
             systemRequest = null
-            message = if (request.batchIndex == 0) "已取消操作" else "已停止后续操作；之前确认的项目已处理"
+            message = when {
+                request.batchIndex == 0 -> "已取消操作"
+                request.action == SystemMediaAction.WRITE -> "已取消授权，未更改视频"
+                else -> "已停止后续操作，之前确认的项目已处理"
+            }
             libraryRevision++
             if (observingTrash) refreshTrash()
             return
@@ -247,11 +251,12 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
     private suspend fun executeTransfer(plan: TransferPlan) {
         transferPlan = plan
         val task = TransferBatch(plan.entries, plan.copy)
+        val batch = files.newBatch()
         transferTask = task
         try {
             task.run { entry, progress, committed ->
-                if (plan.copy) files.copy(entry.video, entry.volume, entry.path, progress, committed)
-                else files.move(entry.video, entry.volume, entry.path, committed)
+                if (plan.copy) batch.copy(entry.video, entry.volume, entry.path, progress, committed)
+                else batch.move(entry.video, entry.volume, entry.path, committed)
             }
         } finally {
             // Reconcile completed atomic items even if cancellation arrives at publication.

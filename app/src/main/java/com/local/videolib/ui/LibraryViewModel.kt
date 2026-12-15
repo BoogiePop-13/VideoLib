@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
@@ -52,6 +53,7 @@ class LibraryViewModel(
     private val repository = VideoRepository.getInstance(application)
     private val hiddenStore = HiddenFolderStore(application)
     private val prefs = com.local.videolib.data.PrefsStore(application)
+    private val progress = ResumePositionIndex(prefs)
     private val folderStore = ManagedFolderStore(application)
     private class LibraryRecords(val videos: List<VideoItem>, val folders: List<ManagedFolder>)
     private var sourceRecords by mutableStateOf<LibraryRecords?>(null, referentialEqualityPolicy())
@@ -63,7 +65,7 @@ class LibraryViewModel(
     var refreshError by mutableStateOf<String?>(null)
         private set
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) { load() }
+        override fun onChange(selfChange: Boolean) { enqueueRefresh(fromObserver = true) }
     }
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -73,16 +75,17 @@ class LibraryViewModel(
         )
         viewModelScope.launch {
             // Finish each read; changes arriving during it stay queued for the next pass.
-            refreshRequests.receiveAsFlow().debounce(300).collect {
+            refreshRequests.receiveAsFlow().debounce { refreshGate.debounceMillis }.collect {
                 if (!refreshGate.takePending()) return@collect
                 try {
                     if (!loadedOnce) loading = true
+                    val seed = progress.needsSeed
                     val (records, positions) = withContext(Dispatchers.IO) {
                         val app = getApplication<Application>()
                         val videos = repository.loadVideos()
                         migratePlaybackHistory(app, videos,
                             app.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED)
-                        LibraryRecords(videos, folderStore.load()) to prefs.allResumePositions()
+                        LibraryRecords(videos, folderStore.load()) to if (seed) prefs.allResumePositions() else null
                     }
                     if (!refreshGate.isActive) {
                         refreshGate.request()
@@ -90,7 +93,7 @@ class LibraryViewModel(
                     }
                     hiddenIds = hiddenStore.load()
                     sourceRecords = records
-                    resumePositions = positions
+                    positions?.let(progress::seed)
                     refreshError = null
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -131,7 +134,7 @@ class LibraryViewModel(
 
     override fun onCleared() {
         getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
-        super.onCleared()
+        progress.close()
     }
 
     val videos: List<VideoItem> get() = projection.videos
@@ -169,7 +172,7 @@ class LibraryViewModel(
         private set
 
     /** 视图模式：0 三列 / 1 两列 / 2 列表（持久化，重启后保持） */
-    var viewMode by mutableStateOf(prefs.viewMode)
+    var viewMode by mutableIntStateOf(prefs.viewMode)
         private set
 
     fun cycleViewMode() {
@@ -178,8 +181,7 @@ class LibraryViewModel(
     }
 
     /** 播放进度：网格上显示"继续播放"进度条 */
-    var resumePositions by mutableStateOf<Map<String, Long>>(emptyMap())
-        private set
+    val resumePositions: Map<String, Long> get() = progress.values
 
     /** 从设置页返回时同步显示相关设置（视图模式 / 排序 / 显示隐藏文件夹） */
     fun syncSettingsFromPrefs() {
@@ -192,15 +194,6 @@ class LibraryViewModel(
         if (showHidden != prefs.showHiddenFolders) {
             showHidden = prefs.showHiddenFolders
         }
-    }
-
-    fun refreshResumePositions() {
-        resumePositions = prefs.allResumePositions()
-    }
-
-    fun resetResumePositions() {
-        prefs.clearAllResumePositions()
-        resumePositions = emptyMap()
     }
 
     fun clearThumbnailCache(onDone: () -> Unit = {}) {
@@ -240,8 +233,10 @@ class LibraryViewModel(
 
     fun isHidden(folder: FolderItem): Boolean = folder.id in hiddenIds
 
-    fun load() {
-        if (refreshGate.request()) refreshRequests.trySend(Unit)
+    fun load() = enqueueRefresh(fromObserver = false)
+
+    private fun enqueueRefresh(fromObserver: Boolean) {
+        if (refreshGate.request(fromObserver)) refreshRequests.trySend(Unit)
     }
 
     fun setLibraryActive(active: Boolean) {

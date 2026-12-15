@@ -2,6 +2,7 @@ package com.local.videolib.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import java.util.Base64
 
 internal const val LIBRARY_URI_PREFIX = "content://media/"
@@ -35,15 +36,16 @@ internal fun migratePlaybackHistory(context: Context, videos: List<VideoItem>, f
         unique[video.id] = if (unique.containsKey(video.id)) null else video.uriString
     }
     for ((prefs, entries) in pending) {
-        val editor = prefs.edit()
-        for ((key, id, value) in entries) {
-            // Unmatched and ambiguous legacy entries remain intact, never attached on later card removal.
-            val uri = unique[id] ?: continue
-            val target = key.dropLast(id.toString().length) + uri
-            if (prefs.contains(target)) continue
-            if (editor.copyHistoryValue(target, value)) editor.remove(key)
+        prefs.edit {
+            for ((key, id, value) in entries) {
+                // Keep missing and ambiguous legacy rows intact. Never assign them on card removal.
+                val uri = unique[id] ?: continue
+                val target = key.dropLast(id.toString().length) + uri
+                if (prefs.contains(target)) continue
+                if (copyHistoryValue(target, value)) remove(key)
+            }
+            putBoolean(MIGRATED, true)
         }
-        editor.putBoolean(MIGRATED, true).apply()
     }
 }
 

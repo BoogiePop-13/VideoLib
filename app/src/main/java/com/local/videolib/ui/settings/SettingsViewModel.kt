@@ -9,7 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.data.SortOption
 import com.local.videolib.data.VideoRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 设置页状态：所有项都直接落到 SharedPreferences，主页读取同一份。
@@ -78,13 +81,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var cacheBusy by mutableStateOf(false)
         private set
 
-    init {
-        refresh()
-    }
+    private var statsJob: Job? = null
 
+    // onResume handles the initial load as well as returning from a child screen.
     fun refresh() {
-        resumeCount = prefs.allResumePositions().size
-        viewModelScope.launch {
+        if (cacheBusy) return
+        statsJob?.cancel()
+        statsJob = viewModelScope.launch {
+            resumeCount = withContext(Dispatchers.IO) { prefs.allResumePositions().size }
             val (count, bytes) = repository.thumbCacheStats()
             cacheCount = count
             cacheBytes = bytes
@@ -155,20 +159,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearResumePositions() {
+        statsJob?.cancel()
         prefs.clearAllResumePositions()
         resumeCount = 0
+        refresh()
     }
 
     fun clearThumbnailCache(onDone: () -> Unit = {}) {
         if (cacheBusy) return
+        statsJob?.cancel()
         cacheBusy = true
         viewModelScope.launch {
-            repository.clearThumbnailCache()
-            val (count, bytes) = repository.thumbCacheStats()
-            cacheCount = count
-            cacheBytes = bytes
-            cacheBusy = false
-            onDone()
+            try {
+                repository.clearThumbnailCache()
+                cacheCount = 0
+                cacheBytes = 0
+                onDone()
+            } finally {
+                cacheBusy = false
+                refresh()
+            }
         }
     }
 }

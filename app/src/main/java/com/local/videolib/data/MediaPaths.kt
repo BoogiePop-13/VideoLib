@@ -34,19 +34,39 @@ object MediaPaths {
     fun child(parent: String, name: String): String = path(path(parent) + folderName(name))
 
     fun availableName(name: String, existing: Set<String>): String {
-        val taken = existing.mapTo(HashSet()) { it.lowercase(java.util.Locale.ROOT) }
-        if (name.lowercase(java.util.Locale.ROOT) !in taken) return name
-        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-        val stem = name.substring(0, dot)
-        val suffix = name.substring(dot)
-        var number = 1
-        while ("$stem ($number)$suffix".lowercase(java.util.Locale.ROOT) in taken) number++
-        return "$stem ($number)$suffix"
+        return DestinationNames(existing).candidate(name)
     }
 
     fun nextFolderId(used: Set<Long>, start: Long = Long.MIN_VALUE): Long {
         var id = start
         while (id in used) id++
         return id
+    }
+}
+
+/** Mutable only for the lifetime of one sequential transfer batch. */
+internal class DestinationNames(existing: Set<String>) {
+    private val taken = existing.mapTo(HashSet()) { it.lowercase(java.util.Locale.ROOT) }
+    private val suffixes = mutableMapOf<String, Int>()
+
+    fun record(name: String) {
+        taken.add(name.lowercase(java.util.Locale.ROOT))
+    }
+
+    fun candidate(name: String): String {
+        val key = name.lowercase(java.util.Locale.ROOT)
+        if (key !in taken) return name
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        val stem = name.substring(0, dot)
+        val extension = name.substring(dot)
+        var number = suffixes[key] ?: 1
+        while (true) {
+            val option = "$stem ($number)$extension"
+            if (option.lowercase(java.util.Locale.ROOT) !in taken) {
+                suffixes[key] = number
+                return option
+            }
+            number++
+        }
     }
 }

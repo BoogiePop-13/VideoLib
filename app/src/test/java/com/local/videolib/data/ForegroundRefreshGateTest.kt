@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ForegroundRefreshGateTest {
+    @Test fun manualRequestsSkipDelayAndCannotBePostponedByANotification() {
+        val gate = ForegroundRefreshGate()
+        gate.setActive(true)
+        gate.request()
+        assertEquals(0L, gate.debounceMillis)
+        gate.request(fromObserver = true)
+        assertEquals(0L, gate.debounceMillis)
+        assertTrue(gate.takePending())
+        gate.request(fromObserver = true)
+        assertEquals(300L, gate.debounceMillis)
+        gate.request()
+        assertEquals(0L, gate.debounceMillis)
+    }
+
+    @Test fun returningAfterBackgroundChangesRefreshesImmediately() {
+        val gate = ForegroundRefreshGate()
+        repeat(100) { gate.request(fromObserver = true) }
+        assertTrue(gate.setActive(true))
+        assertEquals(0L, gate.debounceMillis)
+        assertTrue(gate.takePending())
+    }
+
     @Test fun `background changes collapse into one refresh on return`() {
         val gate = ForegroundRefreshGate()
         var dispatched = 0

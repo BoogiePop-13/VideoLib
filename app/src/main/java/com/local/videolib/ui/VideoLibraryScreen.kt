@@ -198,7 +198,7 @@ fun VideoLibraryScreen() {
             Manifest.permission.READ_MEDIA_VIDEO,
         ) == PackageManager.PERMISSION_GRANTED
         if (full) return ACCESS_FULL
-        val partial = Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(
+        val partial = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
         ) == PackageManager.PERMISSION_GRANTED
@@ -208,23 +208,17 @@ fun VideoLibraryScreen() {
     var access by remember { mutableIntStateOf(currentAccess()) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { access = currentAccess() }
+    ) {
+        access = currentAccess()
+        if (access != ACCESS_NONE) controller.load()
+    }
 
     fun requestMediaAccess() {
-        val perms = buildList {
-            add(Manifest.permission.READ_MEDIA_VIDEO)
-            if (Build.VERSION.SDK_INT >= 34) {
-                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            }
-        }
-        permissionLauncher.launch(perms.toTypedArray())
+        permissionLauncher.launch(arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
     }
 
     LaunchedEffect(Unit) {
         if (access == ACCESS_NONE) requestMediaAccess()
-    }
-    LaunchedEffect(access) {
-        if (access != ACCESS_NONE && controller.videos.isEmpty()) controller.load()
     }
 
     val pagerState = rememberPagerState { 2 }
@@ -338,7 +332,6 @@ fun VideoLibraryScreen() {
             if (event == Lifecycle.Event.ON_RESUME) {
                 access = currentAccess()
                 if (access != ACCESS_NONE) controller.load()
-                controller.refreshResumePositions()
                 val previousMode = controller.viewMode
                 controller.syncSettingsFromPrefs()
                 synchronizeViewPositions(previousMode)

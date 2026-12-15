@@ -12,7 +12,7 @@ data class FolderItem(
 )
 
 enum class SortOption(val label: String) {
-    DATE_DESC("最近添加"),
+    DATE_DESC("最近修改"),
     NAME_ASC("名称"),
     SIZE_DESC("大小"),
     DURATION_DESC("时长"),

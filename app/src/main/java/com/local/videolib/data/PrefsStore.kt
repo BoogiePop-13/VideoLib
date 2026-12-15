@@ -52,6 +52,17 @@ class PrefsStore(context: Context) {
         prefs.edit().remove("pos_$videoId").apply()
     }
 
+    internal fun observeResumeChanges(onChange: (String?) -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when {
+                key == null -> onChange(null)
+                key.startsWith("pos_$LIBRARY_URI_PREFIX") -> onChange(key.removePrefix("pos_"))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     /** 所有已记录播放进度的视频，用于网格上的"继续播放"进度条 */
     fun allResumePositions(): Map<String, Long> =
         prefs.all.entries

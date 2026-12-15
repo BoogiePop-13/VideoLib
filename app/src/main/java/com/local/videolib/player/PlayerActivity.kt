@@ -1,6 +1,5 @@
 package com.local.videolib.player
 
-import android.app.Activity
 import android.app.PictureInPictureParams
 import android.util.Rational
 import android.content.Context
@@ -10,11 +9,9 @@ import android.content.ClipData
 import android.net.Uri
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.media.AudioManager
 import android.os.Bundle
 import android.os.PowerManager
 import android.widget.Toast
-import android.view.WindowManager
 import android.view.LayoutInflater
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -26,7 +23,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -94,8 +90,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import com.google.common.util.concurrent.ListenableFuture
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -127,9 +121,17 @@ class PlayerActivity : ComponentActivity() {
     private var pipEntryPending = false
     private var lastPipActionsPlaying: Boolean? = null
 
+    private val playbackWindow by lazy { PlaybackWindow(window) }
+
+    private fun updateScreenTimeout() {
+        val current = player ?: return playbackWindow.clear()
+        playbackWindow.update(activityVisible && !audioOnlyRequested, current.isPlaying, current.playWhenReady,
+            current.playbackState, current.playerError != null)
+    }
+
     private val playerListener = object : Player.Listener {
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            Toast.makeText(this@PlayerActivity, "视频无法播放，文件可能已失效或格式不受支持", Toast.LENGTH_LONG).show()
+        override fun onEvents(player: Player, events: Player.Events) {
+            updateScreenTimeout()
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updatePipActions()
@@ -157,7 +159,6 @@ class PlayerActivity : ComponentActivity() {
             override fun handleOnBackPressed() = leavePlayer()
         })
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         updatePlayerStatusBar()
 
@@ -168,7 +169,7 @@ class PlayerActivity : ComponentActivity() {
             player?.seekForward()
         }
         PipActions.onTogglePlay = {
-            player?.let { if (it.isPlaying) it.pause() else it.play() }
+            player?.let { if (it.isPlaying) it.pause() else it.resumeVideo() }
         }
 
         setContent {
@@ -187,6 +188,7 @@ class PlayerActivity : ComponentActivity() {
                             onControlsVisibilityChanged = ::onPlayerControlsVisibilityChanged,
                             onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
                             onRotate = { rotate() },
+                            onExit = ::leavePlayer,
                             miniMode = pipMode,
                             onEnterPip = ::enterPipMode,
                             onAudioOnly = { enterAudioMode() },
@@ -217,6 +219,7 @@ class PlayerActivity : ComponentActivity() {
                     player = controller
                     mediaKey = controller.currentMediaItem?.mediaId.orEmpty()
                     controller.addListener(playerListener)
+                    updateScreenTimeout()
                     if (activityVisible) openPendingOrResume()
                     if (activityVisible) resumeAfterSubtitlePicker()
                 }.onFailure {
@@ -264,6 +267,7 @@ class PlayerActivity : ComponentActivity() {
     private fun openPendingOrResume() {
         val controller = player ?: return
         audioOnlyRequested = false
+        updateScreenTimeout()
         val request = pendingOpen
         pendingOpen = null
         if (request != null) {
@@ -330,11 +334,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun enterAudioMode() {
         audioOnlyRequested = true
+        updateScreenTimeout()
         sendCommand(PlaybackService.COMMAND_AUDIO) { result ->
             if (result == SessionResult.RESULT_SUCCESS) {
                 if (activityVisible) moveTaskToBack(true)
             } else {
                 audioOnlyRequested = false
+                updateScreenTimeout()
                 Toast.makeText(this, if (result == SessionError.ERROR_NOT_SUPPORTED) "此视频没有可播放的音轨" else "无法启动音频播放", Toast.LENGTH_SHORT).show()
             }
         }
@@ -493,11 +499,13 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         activityVisible = false
+        playbackWindow.clear()
         val reason = PlaybackPolicy.resolveExitReason(exitReason, getSystemService(PowerManager::class.java).isInteractive)
         sendVisibility(false, reason)
     }
 
     override fun onDestroy() {
+        playbackWindow.clear()
         PipActions.clear()
         player?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -549,6 +557,7 @@ private fun PlayerScreen(
     miniMode: Boolean = false,
     onSpeedChanged: (Float) -> Unit,
     onRotate: () -> Unit,
+    onExit: () -> Unit,
     onEnterPip: () -> Unit,
     onAudioOnly: () -> Unit = {},
     subtitleImporting: Boolean = false,
@@ -579,6 +588,7 @@ private fun PlayerScreen(
     var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
     val progressTicks = remember(chapters, marks, duration) { timelineTicks(chapters, marks, duration) }
     var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
+    var errorCode by remember(player) { mutableStateOf(player.playerError?.errorCode) }
     var playing by remember(player) { mutableStateOf(player.isPlaying) }
     var pausedOrEnded by remember { mutableStateOf(!player.playWhenReady || player.playbackState == Player.STATE_ENDED) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -593,10 +603,10 @@ private fun PlayerScreen(
     var boosting by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableStateOf(memory.preference(currentKey).resizeMode) }
     var scrubbing by remember { mutableStateOf(false) }
-    LaunchedEffect(preview, lifecycleOwner, miniMode, duration > 0) {
+    LaunchedEffect(preview, lifecycleOwner, miniMode, duration > 0, errorCode) {
         val repository = preview ?: return@LaunchedEffect
         repository.setActive(false)
-        if (miniMode) return@LaunchedEffect
+        if (miniMode || errorCode != null) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             repository.setActive(true)
             if (duration > 0) repository.warm(duration, player.currentPosition)
@@ -609,7 +619,7 @@ private fun PlayerScreen(
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var hint by remember { mutableStateOf<String?>(null) }
 
-    val showControls = !miniMode && (controlsVisible || pausedOrEnded) &&
+    val showControls = !miniMode && errorCode == null && (controlsVisible || pausedOrEnded) &&
         !detailsVisible && !timelineVisible && !tracksVisible
     LaunchedEffect(showControls) { onControlsVisibilityChanged(showControls) }
 
@@ -619,6 +629,7 @@ private fun PlayerScreen(
                 duration = player.duration.coerceAtLeast(0L)
                 if (!scrubbing) position = player.currentPosition
                 playing = player.isPlaying
+                errorCode = player.playerError?.errorCode
                 pausedOrEnded = !player.playWhenReady || player.playbackState == Player.STATE_ENDED
             }
             override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
@@ -686,11 +697,7 @@ private fun PlayerScreen(
     }
 
     fun togglePlayback() {
-        when {
-            player.playbackState == Player.STATE_ENDED -> { player.seekTo(0L); player.play() }
-            player.isPlaying -> player.pause()
-            else -> player.play()
-        }
+        if (player.isPlaying) player.pause() else player.resumeVideo()
         controlsVisible = true
     }
 
@@ -758,7 +765,14 @@ private fun PlayerScreen(
             },
         )
 
-        if (!miniMode) {
+        val failure = errorCode
+        if (failure != null && !miniMode) {
+            PlaybackProblemPanel(playbackProblem(failure), hazeState, onRetry = {
+                controlsVisible = true
+                player.resumeVideo()
+            }, onExit = onExit)
+        }
+        if (!miniMode && failure == null) {
         // 手势层：只覆盖状态栏与导航栏之间的区域
         Box(
             modifier = Modifier
@@ -828,43 +842,7 @@ private fun PlayerScreen(
                         }
                     }
                 }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
-                    val activity = context as? Activity
-                    var startedLeft = false
-                    var totalDrag = 0f
-                    var startBrightness = 0.5f
-                    var startVolumeStep = 0
-                    var maxStep = 15
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            startedLeft = offset.x < size.width / 2f
-                            totalDrag = 0f
-                            if (startedLeft) {
-                                startBrightness = activity?.let { currentBrightness(it) } ?: 0.5f
-                            } else {
-                                startVolumeStep = currentVolumeStep(context)
-                                maxStep = maxVolumeStep(context).coerceAtLeast(1)
-                            }
-                        },
-                        onDragEnd = { },
-                    ) { _, dragAmount ->
-                        totalDrag += dragAmount
-                        if (abs(totalDrag) < 24f) return@detectVerticalDragGestures
-                        val fraction = (-totalDrag / (size.height * 0.6f)).coerceIn(-1f, 1f)
-                        if (startedLeft) {
-                            val target = (startBrightness + fraction).coerceIn(0.05f, 1f)
-                            activity?.let { setBrightness(it, target) }
-                            hint = "亮度 ${(target * 100).roundToInt()}%"
-                        } else {
-                            val target = (startVolumeStep + fraction * maxStep)
-                                .roundToInt()
-                                .coerceIn(0, maxStep)
-                            setVolumeStep(context, target)
-                            hint = "音量 ${target * 100 / maxStep}%"
-                        }
-                    }
-                },
+                .playerLevelGestures(context, locked) { hint = it },
         )
 
         if (scrubbing && duration > 0 && !controlsVisible && playing) {
@@ -921,34 +899,6 @@ internal fun PlayerHintPill(hazeState: HazeState, text: String, modifier: Modifi
         Text(text, color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
     }
-}
-
-private fun currentBrightness(activity: Activity): Float {
-    val attrs = activity.window.attributes
-    return if (attrs.screenBrightness < 0f) 0.5f else attrs.screenBrightness
-}
-
-private fun setBrightness(activity: Activity, value: Float) {
-    val window = activity.window
-    val attrs = window.attributes
-    attrs.screenBrightness = value.coerceIn(0.05f, 1f)
-    window.attributes = attrs
-}
-
-private fun currentVolumeStep(context: Context): Int {
-    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0
-    return am.getStreamVolume(AudioManager.STREAM_MUSIC)
-}
-
-private fun maxVolumeStep(context: Context): Int {
-    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 15
-    return am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-}
-
-private fun setVolumeStep(context: Context, step: Int) {
-    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    am.setStreamVolume(AudioManager.STREAM_MUSIC, step.coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
 }
 
 internal fun formatTime(ms: Long): String {

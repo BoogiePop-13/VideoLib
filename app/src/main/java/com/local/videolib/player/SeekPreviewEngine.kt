@@ -95,12 +95,19 @@ internal class SeekPreviewEngine<T>(scope: CoroutineScope, private val read: sus
     suspend fun join() { worker.join() }
 }
 
+internal fun nearbyPreviewPositions(durationMs: Long, positionMs: Long): List<Long> {
+    if (durationMs <= 0) return emptyList()
+    val last = durationMs - 1
+    val center = positionMs.coerceIn(0, last)
+    return listOf(center, (center - 1_000).coerceAtLeast(0),
+        (center.coerceAtMost(Long.MAX_VALUE - 1_000) + 1_000).coerceAtMost(last)).map(::previewBucket).distinct()
+}
+
 internal fun previewWarmPositions(durationMs: Long, positionMs: Long): List<Long> {
     if (durationMs <= 0) return emptyList()
     val last = durationMs - 1
-    val current = positionMs.coerceIn(0, last)
-    val positions = mutableListOf(current, (current - 1000).coerceAtLeast(0),
-        (current.coerceAtMost(Long.MAX_VALUE - 1000) + 1000).coerceAtMost(last), 0, last)
+    val positions = nearbyPreviewPositions(durationMs, positionMs).toMutableList()
+    positions.addAll(listOf(0, last))
     for (divisor in listOf(2, 4, 8, 16, 32)) {
         for (i in 1 until divisor step 2) positions += (last.toDouble() * i / divisor).toLong()
     }

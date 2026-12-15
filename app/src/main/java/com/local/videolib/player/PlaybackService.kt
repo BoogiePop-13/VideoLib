@@ -254,11 +254,8 @@ class PlaybackService : MediaSessionService() {
             val resume = if (external) 0L else prefs.resumePosition(key).takeIf { it > 3_000L } ?: 0L
             player.setMediaItem(item, resume)
             player.setPlaybackSpeed(PlaybackMemoryStore(this).preference(key).speed)
-            player.prepare()
-        } else if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0L)
         }
-        player.play()
+        player.resumeVideo()
         if (player.currentMediaItem?.mediaMetadata?.artworkData == null) artwork.load(uri.toString())
         return SessionResult.RESULT_SUCCESS
     }
@@ -371,9 +368,7 @@ class PlaybackService : MediaSessionService() {
         }
         audioOnly = true
         applyVisibility()
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
-        player.play()
+        player.resumeVideo()
         return SessionResult.RESULT_SUCCESS
     }
 
