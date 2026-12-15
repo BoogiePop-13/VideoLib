@@ -1,9 +1,9 @@
 package com.local.videolib.data
 
 internal object LibrarySelection {
-    fun areAllSelected(selected: Set<Long>, candidates: Set<Long>): Boolean =
+    fun <T> areAllSelected(selected: Set<T>, candidates: Set<T>): Boolean =
         candidates.isNotEmpty() && selected.containsAll(candidates)
 
-    fun toggleAll(selected: Set<Long>, candidates: Set<Long>): Set<Long> =
+    fun <T> toggleAll(selected: Set<T>, candidates: Set<T>): Set<T> =
         if (areAllSelected(selected, candidates)) emptySet() else candidates
 }

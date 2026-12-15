@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="about_icon_size">72dp</dimen>
+    <dimen name="about_icon_spacing">16dp</dimen>
+
+    <string name="about_author">作者：白毛不吃折耳根</string>
+    <string name="about_github">GitHub</string>
+    <string name="about_github_unavailable">找不到可打开 GitHub 的应用</string>
+    <string name="about_licenses">图标与开源许可</string>
+    <string name="about_license_attributions">One UI Design · MIT\nSESL、Compose、Media3、Haze · Apache-2.0\nLucide · ISC\n\n%1$s</string>
+    <string name="about_done">完成</string>
+</resources>

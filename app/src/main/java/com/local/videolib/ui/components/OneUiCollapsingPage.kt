@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
@@ -66,7 +67,9 @@ internal fun OneUiCollapsingPage(
     onBack: (() -> Unit)?,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
+    edgeColor: Color = MaterialTheme.colorScheme.surface,
     scrollState: ScrollableState? = null,
+    onScrollbarDrag: () -> Unit = {},
     allowActionShadowOverflow: Boolean = false,
     actions: @Composable (headerOverlap: () -> Float) -> Unit,
     content: @Composable (headerHeight: IntState) -> Unit,
@@ -76,9 +79,10 @@ internal fun OneUiCollapsingPage(
     val currentActions by rememberUpdatedState(actions)
     val currentScrollOffset by rememberUpdatedState(scrollOffset)
     val currentScrollState by rememberUpdatedState(scrollState)
+    val currentScrollbarDrag by rememberUpdatedState(onScrollbarDrag)
     val currentHaze by rememberUpdatedState(hazeState)
     val canvas = MaterialTheme.colorScheme.surface
-    val currentCanvas by rememberUpdatedState(canvas)
+    val currentEdgeColor by rememberUpdatedState(edgeColor)
     val accent = MaterialTheme.colorScheme.primary
     key(accent, canvas, allowActionShadowOverflow) {
         AndroidView(
@@ -95,8 +99,8 @@ internal fun OneUiCollapsingPage(
                         },
                         overlay = {
                             Box(Modifier.fillMaxSize()) {
-                                OneUiSettingsOverlay(currentCanvas, glass, currentHaze)
-                                OneUiPageScrollbar(currentScrollState, headerHeightPx)
+                                OneUiSettingsOverlay(currentEdgeColor, glass, currentHaze)
+                                OneUiPageScrollbar(currentScrollState, headerHeightPx, onDrag = currentScrollbarDrag)
                             }
                         },
                         actions = { currentActions(remember(glass) { { glass.pillFraction } }) },

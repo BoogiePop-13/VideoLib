@@ -31,7 +31,9 @@ import kotlinx.coroutines.launch
 
 /** Native preferences follow sample-app, with writes routed to the existing SettingsViewModel. */
 class OneUiSettingsFragment : OneUiGlassPreferenceFragment() {
-    private val viewModel by activityViewModels<SettingsViewModel>()
+    private val viewModel by activityViewModels<SettingsViewModel> {
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(requireActivity().application)
+    }
     private var activeDialog: AlertDialog? = null
 
     private data class Status(
@@ -79,24 +81,9 @@ class OneUiSettingsFragment : OneUiGlassPreferenceFragment() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", requireContext().packageName, null)))
         }
-        preference<Preference>("version").summary = requireContext().packageManager
-            .getPackageInfo(requireContext().packageName, PackageManager.PackageInfoFlags.of(0)).versionName
-        preference<Preference>("author")
-        preference<Preference>("github")
         preference<Preference>("visibility")
-        preference<Preference>("licenses").onClick {
-            val license = requireContext().assets.open("licenses/oneui-design.LICENSE")
-                .bufferedReader().use { it.readText() }
-            activeDialog?.dismiss()
-            activeDialog = AlertDialog.Builder(requireContext())
-                .setTitle("图标与开源许可")
-                .setMessage("One UI Design · MIT\nSESL、Compose、Media3、Haze · Apache-2.0\nLucide · ISC\n\n$license")
-                .setPositiveButton("完成", null)
-                .create()
-                .apply {
-                    useOneUiDialogGlass()
-                    show()
-                }
+        preference<Preference>("about").onClick {
+            startActivity(Intent(requireContext(), AboutActivity::class.java))
         }
     }
 

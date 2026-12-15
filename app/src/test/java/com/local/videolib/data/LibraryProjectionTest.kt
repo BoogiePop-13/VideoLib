@@ -44,19 +44,20 @@ class LibraryProjectionTest {
         val builder = LibraryProjectionBuilder()
         for (sort in SortOption.entries) for (query in listOf("", " Clip 00 ", "folder 1", "missing")) {
             for (showHidden in listOf(false, true)) {
-                val input = LibraryProjectionInput(raw, managed, showHidden, setOf(1, 2, -1), query, sort)
+                val input = LibraryProjectionInput(raw, managed, showHidden, setOf(1, 2, -1), query, sort, folderQuery = query)
                 val result = builder.build(input)
                 val videos = LibraryLogic.withManagedFolders(raw, managed)
                 val expected = LibraryLogic.filterAndSort(videos, null, showHidden, input.hiddenIds, query, sort)
                 val folders = LibraryLogic.folders(videos, showHidden, input.hiddenIds, managed)
                 assertEquals(expected, result.allFilteredVideos)
-                assertEquals(expected.map { it.id }.toSet(), result.filteredVideoIds)
+                assertEquals(expected.map { it.uriString }.toSet(), result.filteredVideoIds)
                 assertEquals(folders, result.folders)
                 assertEquals(LibraryLogic.foldersMatching(folders, query), result.filteredFolders)
                 assertEquals(result.filteredFolders.map { it.id }.toSet(), result.filteredFolderIds)
+                val contents = LibraryLogic.filterAndSort(videos, null, showHidden, input.hiddenIds, "", sort)
                 for (id in (1L..40L)) {
-                    assertEquals(expected.filter { it.bucketId == id }, result.filteredByFolder[id].orEmpty())
-                    assertEquals(expected.filter { it.bucketId == id }.map { it.id }.toSet(),
+                    assertEquals(contents.filter { it.bucketId == id }, result.filteredByFolder[id].orEmpty())
+                    assertEquals(contents.filter { it.bucketId == id }.map { it.uriString }.toSet(),
                         result.filteredIdsByFolder[id].orEmpty())
                 }
             }
@@ -73,7 +74,7 @@ class LibraryProjectionTest {
     @Test fun `selection IDs include every filtered result beyond the first page`() {
         val result = LibraryProjectionBuilder().build(LibraryProjectionInput(sampleLibrary(1000)))
         assertEquals(1000, result.filteredVideoIds.size)
-        assertEquals((0L until 1000L).toSet(), result.filteredVideoIds)
+        assertEquals(sampleLibrary(1000).map { it.uriString }.toSet(), result.filteredVideoIds)
     }
 
     @Test fun `sort cache invalidates for changed rows order and managed folder metadata`() {

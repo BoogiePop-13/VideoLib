@@ -44,8 +44,8 @@ object MediaPaths {
         return "$stem ($number)$suffix"
     }
 
-    fun nextFolderId(used: Set<Long>): Long {
-        var id = Long.MIN_VALUE
+    fun nextFolderId(used: Set<Long>, start: Long = Long.MIN_VALUE): Long {
+        var id = start
         while (id in used) id++
         return id
     }

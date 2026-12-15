@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -89,7 +90,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import com.local.videolib.ui.components.LibraryTabPill
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +104,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -144,6 +143,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -231,7 +231,8 @@ fun VideoLibraryScreen() {
     val tab by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
     val tabScope = rememberCoroutineScope()
     val viewMode = controller.viewMode
-    var searchActive by remember { mutableStateOf(false) }
+    val search = controller.searchFor(tab)
+    val searchActive = search.active
     var selecting by remember { mutableStateOf(false) }
     var folderSelecting by remember { mutableStateOf(false) }
     var folderSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -239,7 +240,6 @@ fun VideoLibraryScreen() {
     val scopedFolderSelection = remember(folderSelection, folderCandidates) {
         folderSelection.intersect(folderCandidates)
     }
-    var pendingAnchorId by remember { mutableStateOf<Long?>(null) }
     val videoScroll = rememberLibraryScrollPosition()
     val folderScroll = rememberLibraryScrollPosition()
     val folderVideosScroll = rememberLibraryScrollPosition()
@@ -301,10 +301,10 @@ fun VideoLibraryScreen() {
         val titleBottom = headerHeight?.intValue ?: 0
         val inFolder = controller.currentFolder != null
         val videos = if (inFolder) controller.allVisibleVideos else controller.visibleVideos
-        videoScroll.changeView(previousMode, nextMode, titleBottom, videos, VideoItem::id)
+        videoScroll.changeView(previousMode, nextMode, titleBottom, videos, VideoItem::uriString)
         folderScroll.changeView(previousMode, nextMode, titleBottom, controller.filteredFolders, FolderItem::id)
         if (inFolder) {
-            folderVideosScroll.changeView(previousMode, nextMode, titleBottom, controller.visibleVideos, VideoItem::id)
+            folderVideosScroll.changeView(previousMode, nextMode, titleBottom, controller.visibleVideos, VideoItem::uriString)
         }
     }
 
@@ -319,10 +319,7 @@ fun VideoLibraryScreen() {
                 folderSelecting = false
                 folderSelection = emptySet()
             }
-            searchActive -> {
-                searchActive = false
-                controller.updateQuery("")
-            }
+            searchActive -> search.close()
 
             folder != null -> controller.closeFolder()
         }
@@ -331,33 +328,6 @@ fun VideoLibraryScreen() {
     LaunchedEffect(folder?.id) {
         if (folder != null) folderVideosScroll.reset()
     }
-
-    LaunchedEffect(controller.sort) {
-        val anchor = pendingAnchorId
-        if (anchor != null) {
-            val index = controller.visibleVideos.indexOfFirst { it.id == anchor }
-            if (index > 0) {
-                if (viewMode == 2) videoListState.scrollToItem(index) else videoGridState.scrollToItem(index)
-            }
-            pendingAnchorId = null
-        }
-    }
-
-    // 滚动接近底部时追加下一页
-    val activeGridState = if (folder != null) folderVideosGridState else videoGridState
-    val activeListState = if (folder != null) folderVideosListState else videoListState
-    LaunchedEffect(activeGridState, activeListState, viewMode, tab) {
-        snapshotFlow {
-            if (viewMode == 2) {
-                activeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            } else {
-                activeGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            }
-        }.collect { last ->
-            if (last >= controller.visibleVideos.size - 6) controller.loadMore()
-        }
-    }
-
 
     // 从播放器返回时刷新"继续播放"进度条
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -387,9 +357,9 @@ fun VideoLibraryScreen() {
     val showSearch = searchActive && !selecting && !folderSelecting
     val contentTopPadding = 0.dp
 
-    // 纯白：页面层与悬浮层统一
-    val pageBrush: Brush = SolidColor(MaterialTheme.colorScheme.surface)
-    // 悬浮药丸共用独立的磨砂层
+    val librarySurface = MaterialTheme.colorScheme.surface
+    val homeCanvas = if (isSystemInDarkTheme()) librarySurface else colorResource(R.color.settings_canvas)
+    val pageCanvas = if (folder == null) homeCanvas else librarySurface
 
     val pageTitle = when {
         folder != null -> folder.name
@@ -402,15 +372,10 @@ fun VideoLibraryScreen() {
         else -> "${controller.filteredFolders.size} 个文件夹"
     }
     val selectionTitle = if (folder == null && tab == 1) folderSelectionTitle else videoSelectionTitle
-    val pageGrid = when {
-        folder != null -> folderVideosGridState
-        tab == 0 -> videoGridState
-        else -> folderGridState
-    }
-    val pageList = when {
-        folder != null -> folderVideosListState
-        tab == 0 -> videoListState
-        else -> folderListState
+    val pageScroll = when {
+        folder != null -> folderVideosScroll
+        tab == 0 -> videoScroll
+        else -> folderScroll
     }
     val hasContent = if (folder != null || tab == 0) controller.visibleVideos.isNotEmpty()
         else controller.filteredFolders.isNotEmpty()
@@ -419,15 +384,18 @@ fun VideoLibraryScreen() {
         subtitle = if (selectionTitle == null) pageSubtitle else "",
         pageKey = folder?.id?.let { "folder:$it" } ?: "library",
         scrollOffset = {
-            val index = if (viewMode == 2) pageList.firstVisibleItemIndex else pageGrid.firstVisibleItemIndex
+            val index = if (viewMode == 2) pageScroll.list.firstVisibleItemIndex else pageScroll.grid.firstVisibleItemIndex
             if (index > 0) Int.MAX_VALUE else if (viewMode == 2) {
-                pageList.firstVisibleItemScrollOffset
-            } else pageGrid.firstVisibleItemScrollOffset
+                pageScroll.list.firstVisibleItemScrollOffset
+            } else pageScroll.grid.firstVisibleItemScrollOffset
         },
         onBack = if (folder != null && !selecting) ({ controller.closeFolder() }) else null,
         hazeState = hazeState,
+        modifier = Modifier.background(pageCanvas),
+        edgeColor = pageCanvas,
         scrollState = if (!hasContent || controller.loading || access == ACCESS_NONE) null
-            else if (viewMode == 2) pageList else pageGrid,
+            else if (viewMode == 2) pageScroll.list else pageScroll.grid,
+        onScrollbarDrag = pageScroll::clearRestoredAnchor,
         allowActionShadowOverflow = true,
         actions = { headerOverlap ->
             if (access != ACCESS_NONE && !controller.loading) HeaderContent(
@@ -444,10 +412,7 @@ fun VideoLibraryScreen() {
                     synchronizeViewPositions(previousMode)
                 },
                 searchActive = searchActive,
-                onSearchToggle = {
-                    searchActive = !searchActive
-                    if (!searchActive) controller.updateQuery("")
-                },
+                onSearchToggle = search::toggle,
                 onSettings = { context.startActivity(Intent(context, com.local.videolib.ui.settings.SettingsActivity::class.java)) },
                 onSelectAll = controller::toggleSelectAll,
                 onExitSelection = { selecting = false; controller.clearSelection() },
@@ -474,7 +439,7 @@ fun VideoLibraryScreen() {
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { padding ->
-            Box(modifier = Modifier.fillMaxSize().padding(padding).background(pageBrush)) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding).background(pageCanvas)) {
                 when {
                     access == ACCESS_NONE -> MessageBlock(
                         modifier = Modifier.fillMaxSize(),
@@ -519,8 +484,8 @@ fun VideoLibraryScreen() {
                                 .fillMaxSize()
                                 .hazeSource(hazeState)
                                 // 页面底色参与采样，顶部和底部药丸自身不进入采样。
-                                .background(MaterialTheme.colorScheme.surface),
-                            userScrollEnabled = folder == null && selection.isEmpty() && !folderSelecting,
+                                .background(homeCanvas),
+                            userScrollEnabled = folder == null && !selecting && !folderSelecting,
                             beyondViewportPageCount = 1,
                         ) { currentTab ->
                         if (currentTab == 0) {
@@ -694,8 +659,9 @@ fun VideoLibraryScreen() {
                                         "none" -> Unit
                                         "rename" -> RenamePill(manager, active = renaming)
                                         "search" -> SearchBar(
-                                            query = controller.query,
-                                            onQueryChange = controller::updateQuery,
+                                            query = search.query,
+                                            folders = tab == 1 && folder == null,
+                                            onQueryChange = search::update,
                                             active = showSearch,
                                         )
                                         "folder" -> {
@@ -749,10 +715,10 @@ fun VideoLibraryScreen() {
                                                     editSelectedVideo()
                                                 },
                                                 EditPillAction("删除", R.drawable.ic_lucide_trash, enabled = selection.isNotEmpty()) {
-                                                    manager.request(SystemMediaAction.TRASH, controller.filteredVideos.filter { it.id in selection })
+                                                    manager.request(SystemMediaAction.TRASH, controller.selectedVideos())
                                                 },
                                                 EditPillAction("更多", R.drawable.ic_lucide_more, enabled = selection.isNotEmpty()) {
-                                                    manager.dialog = ManagementDialog.VideoMenu(controller.filteredVideos.filter { it.id in selection })
+                                                    manager.dialog = ManagementDialog.VideoMenu(controller.selectedVideos())
                                                 },
                                             ),
                                         ) { MediaManagementMenu(manager, hazeState, editMenuMorph, active = mode == pillMode) }
@@ -1021,6 +987,7 @@ internal fun SelectionCircle(
 @Composable
 private fun SearchBar(
     query: String,
+    folders: Boolean,
     onQueryChange: (String) -> Unit,
     active: Boolean,
     modifier: Modifier = Modifier,
@@ -1038,7 +1005,7 @@ private fun SearchBar(
             decorationBox = { inner ->
                 if (query.isEmpty()) {
                     Text(
-                        text = "搜索视频名称",
+                        text = if (folders) "搜索文件夹名称" else "搜索视频名称",
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.Black.copy(alpha = 0.7f),
                     )
@@ -1054,10 +1021,10 @@ private fun SearchBar(
 private fun VideosPane(
     items: List<VideoItem>,
     repository: VideoRepository,
-    selection: Set<Long>,
+    selection: Set<String>,
     selecting: Boolean,
     viewMode: Int,
-    resumePositions: Map<Long, Long>,
+    resumePositions: Map<String, Long>,
     gridState: LazyGridState,
     listState: LazyListState,
     gridHeader: @Composable () -> Unit,
@@ -1110,7 +1077,7 @@ private fun VideosPane(
 private fun VideoList(
     items: List<VideoItem>,
     repository: VideoRepository,
-    selection: Set<Long>,
+    selection: Set<String>,
     selectionMode: Boolean,
     state: LazyListState,
     header: (@Composable () -> Unit)? = null,
@@ -1128,11 +1095,11 @@ private fun VideoList(
         if (header != null) {
             item { header() }
         }
-        items(items, key = { it.id }) { item ->
+        items(items, key = { it.uriString }) { item ->
             VideoListRow(
                 item = item,
                 repository = repository,
-                selected = selection.contains(item.id),
+                selected = selection.contains(item.uriString),
                 selectionMode = selectionMode,
                 onClick = { onClick(item) },
                 onLongClick = { onLongClick(item) },

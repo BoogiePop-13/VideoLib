@@ -1,12 +1,13 @@
 package com.local.videolib.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -27,6 +28,7 @@ import com.local.videolib.data.VideoItem
 import com.local.videolib.data.VideoRepository
 import com.local.videolib.data.ManagedFolder
 import com.local.videolib.data.ManagedFolderStore
+import com.local.videolib.data.migratePlaybackHistory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -76,12 +78,17 @@ class LibraryViewModel(
                 try {
                     if (!loadedOnce) loading = true
                     val (records, positions) = withContext(Dispatchers.IO) {
-                        LibraryRecords(repository.loadVideos(), folderStore.load()) to prefs.allResumePositions()
+                        val app = getApplication<Application>()
+                        val videos = repository.loadVideos()
+                        migratePlaybackHistory(app, videos,
+                            app.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED)
+                        LibraryRecords(videos, folderStore.load()) to prefs.allResumePositions()
                     }
                     if (!refreshGate.isActive) {
                         refreshGate.request()
                         return@collect
                     }
+                    hiddenIds = hiddenStore.load()
                     sourceRecords = records
                     resumePositions = positions
                     refreshError = null
@@ -97,7 +104,10 @@ class LibraryViewModel(
     }
 
     private fun projectionInput(): LibraryProjectionInput? = sourceRecords?.let { records ->
-        LibraryProjectionInput(records.videos, records.folders, showHidden, hiddenIds, query, sort)
+        LibraryProjectionInput(
+            records.videos, records.folders, showHidden, hiddenIds, videoSearch.query, sort,
+            folderSearch.query, insideSearch.query, openFolderId,
+        )
     }
 
     private fun observeProjection() {
@@ -106,13 +116,17 @@ class LibraryViewModel(
                 val updated = withContext(Dispatchers.Default) { projectionBuilder.build(input) }
                 // A keystroke or refresh may arrive before the background result is delivered.
                 if (input != projectionInput()) return@collectLatest
-                projection = updated
-                currentFolder = currentFolder?.let { updated.foldersById[it.id] }
-                selection = selection.intersect(filteredVideoIds)
-                loadedOnce = true
-                loading = false
+                applyProjection(updated)
             }
         }
+    }
+
+    internal fun applyProjection(updated: LibraryProjection) {
+        projection = updated
+        if (openFolderId != null && currentFolder == null) closeFolder()
+        selection = selection.intersect(filteredVideoIds)
+        loadedOnce = true
+        loading = false
     }
 
     override fun onCleared() {
@@ -132,14 +146,21 @@ class LibraryViewModel(
     )
         private set
 
-    var query by mutableStateOf(state.get<String>(KEY_QUERY) ?: "")
+    private val videoSearch = LibrarySearch(state, "video_query")
+    private val folderSearch = LibrarySearch(state, "folder_query")
+    private val insideSearch = LibrarySearch(state, "inside_query")
+
+    internal fun searchFor(tab: Int): LibrarySearch = when {
+        currentFolder != null -> insideSearch
+        tab == 1 -> folderSearch
+        else -> videoSearch
+    }
+
+    var selection by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    var selection by mutableStateOf<Set<Long>>(emptySet())
-        private set
-
-    var currentFolder by mutableStateOf<FolderItem?>(null)
-        private set
+    private var openFolderId by mutableStateOf(state.get<Long>(KEY_FOLDER))
+    val currentFolder: FolderItem? get() = openFolderId?.let(projection.foldersById::get)
 
     var hiddenIds by mutableStateOf(hiddenStore.load())
         private set
@@ -157,7 +178,7 @@ class LibraryViewModel(
     }
 
     /** 播放进度：网格上显示"继续播放"进度条 */
-    var resumePositions by mutableStateOf<Map<Long, Long>>(emptyMap())
+    var resumePositions by mutableStateOf<Map<String, Long>>(emptyMap())
         private set
 
     /** 从设置页返回时同步显示相关设置（视图模式 / 排序 / 显示隐藏文件夹） */
@@ -167,11 +188,9 @@ class LibraryViewModel(
         if (savedSort != null && savedSort != sort) {
             sort = savedSort
             state[KEY_SORT] = savedSort.name
-            resetPaging()
         }
         if (showHidden != prefs.showHiddenFolders) {
             showHidden = prefs.showHiddenFolders
-            resetPaging()
         }
     }
 
@@ -195,44 +214,29 @@ class LibraryViewModel(
     val filteredFolders: List<FolderItem> get() = projection.filteredFolders
     val filteredFolderIds: Set<Long> get() = projection.filteredFolderIds
 
-    /** 分页窗口：大库时只组合前 N 个，滚动到底再追加，避免一次性测量上千项 */
-    var pageSize by mutableStateOf(PAGE_STEP)
-        private set
-
     private val allFilteredVideos: List<VideoItem> get() = projection.allFilteredVideos
     val filteredVideos: List<VideoItem> get() = currentFolder?.let {
         projection.filteredByFolder[it.id].orEmpty()
     } ?: allFilteredVideos
-    private val filteredVideoIds: Set<Long> get() = currentFolder?.let {
+    private val filteredVideoIds: Set<String> get() = currentFolder?.let {
         projection.filteredIdsByFolder[it.id].orEmpty()
     } ?: projection.filteredVideoIds
 
     val allVideosSelected: Boolean
         get() = LibrarySelection.areAllSelected(selection, filteredVideoIds)
 
-    val visibleVideos: List<VideoItem> by derivedStateOf {
-        filteredVideos.take(pageSize)
-    }
+    // Expose the full range to the scrollbar. Lazy layouts still load individual cells on demand.
+    val visibleVideos: List<VideoItem> get() = filteredVideos
 
     /** 全部视频数量（忽略当前文件夹），供底层页面标题使用 */
     val allVisibleCount: Int
         get() = allFilteredVideos.size
 
     /** 忽略当前文件夹的全部视频，文件夹页滑入时作为底层内容 */
-    val allVisibleVideos: List<VideoItem> by derivedStateOf {
-        allFilteredVideos.take(pageSize)
-    }
+    val allVisibleVideos: List<VideoItem> get() = allFilteredVideos
 
     val totalVisibleCount: Int
         get() = filteredVideos.size
-
-    fun loadMore() {
-        if (pageSize < filteredVideos.size) pageSize += PAGE_STEP
-    }
-
-    fun resetPaging() {
-        pageSize = PAGE_STEP
-    }
 
     fun isHidden(folder: FolderItem): Boolean = folder.id in hiddenIds
 
@@ -256,29 +260,27 @@ class LibraryViewModel(
         sort = option
         state[KEY_SORT] = option.name
         prefs.sortName = option.name
-        resetPaging()
-    }
-
-    fun updateQuery(value: String) {
-        query = value
-        state[KEY_QUERY] = value
-        resetPaging()
     }
 
     fun openFolder(folder: FolderItem) {
-        currentFolder = folder
+        if (folder.id !in projection.foldersById) return
+        insideSearch.close()
+        openFolderId = folder.id
+        state[KEY_FOLDER] = folder.id
         clearSelection()
-        resetPaging()
     }
 
     fun closeFolder() {
-        currentFolder = null
+        openFolderId = null
+        state.remove<Long>(KEY_FOLDER)
+        insideSearch.close()
         clearSelection()
-        resetPaging()
     }
 
     fun toggle(item: VideoItem) {
-        selection = if (selection.contains(item.id)) selection - item.id else selection + item.id
+        val key = item.uriString
+        if (key !in filteredVideoIds) return
+        selection = if (key in selection) selection - key else selection + key
     }
 
     fun clearSelection() {
@@ -290,7 +292,8 @@ class LibraryViewModel(
     }
 
     fun selectedVideos(): List<VideoItem> =
-        filteredVideos.filter { selection.contains(it.id) }
+        filteredVideos.filter { it.uriString in selection }.distinctBy { it.uriString }
+            .takeIf { it.size == selection.size }.orEmpty()
 
     fun urisInFolder(folderId: Long): List<Uri> =
         projection.videosByFolder[folderId].orEmpty().map { it.uri }
@@ -306,14 +309,12 @@ class LibraryViewModel(
     }
 
     fun hideFolder(folder: FolderItem) {
-        hiddenIds = hiddenIds + folder.id
-        hiddenStore.save(hiddenIds)
-        if (currentFolder?.id == folder.id) currentFolder = null
+        hiddenIds = hiddenStore.update { it + folder.id }
+        if (openFolderId == folder.id) closeFolder()
     }
 
     fun unhideFolder(folder: FolderItem) {
-        hiddenIds = hiddenIds - folder.id
-        hiddenStore.save(hiddenIds)
+        hiddenIds = hiddenStore.update { it - folder.id }
     }
 
     // Start only after every Compose state read by snapshotFlow has been initialized.
@@ -324,7 +325,6 @@ class LibraryViewModel(
 
     private companion object {
         const val KEY_SORT = "sort"
-        const val KEY_QUERY = "query"
-        const val PAGE_STEP = 120
+        const val KEY_FOLDER = "open_folder_id"
     }
 }

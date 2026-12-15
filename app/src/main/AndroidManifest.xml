@@ -52,6 +52,11 @@
             android:exported="false"
             android:theme="@style/Theme.VideoLib.Settings" />
 
+        <activity
+            android:name=".ui.settings.AboutActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VideoLib.Settings" />
+
         <receiver
             android:name=".player.PipActionReceiver"
             android:exported="false" />

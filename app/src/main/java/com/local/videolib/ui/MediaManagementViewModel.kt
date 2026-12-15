@@ -177,16 +177,12 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
         else request(SystemMediaAction.WRITE, entries.map { it.video }, onWritten = operation)
     }
 
-    private suspend fun usedIds(): Set<Long> = repository.loadVideos().mapTo(HashSet()) { it.bucketId }
-
-    private suspend fun addFolder(volume: String, path: String) = store.add(volume, path, usedIds())
-
     fun createFolder(volume: String, parent: String, name: String) = runOperation {
         val path = MediaPaths.child(parent, name)
         val videos = repository.loadVideos()
         require(videos.none { it.volumeName == volume && it.relativePath.equals(path, true) } &&
             store.load().none { it.volumeName == volume && it.relativePath.equals(path, true) }) { "已有同名文件夹" }
-        addFolder(volume, path)
+        store.add(volume, path, videos.mapTo(HashSet()) { it.bucketId })
         message = "已新建文件夹"
     }
 
@@ -260,13 +256,16 @@ class MediaManagementViewModel(application: Application) : AndroidViewModel(appl
         } finally {
             // Reconcile completed atomic items even if cancellation arrives at publication.
             withContext(NonCancellable) {
-                val completed = task.report?.completed.orEmpty()
-                for (folder in plan.folders) {
-                    if (folder.wasEmpty || completed.any { it.volume == folder.volume && it.path == folder.path }) {
-                        addFolder(folder.volume, folder.path)
-                        if (!plan.copy && repository.loadVideos().none {
-                                it.volumeName == folder.source.volumeName && it.relativePath.equals(folder.source.relativePath, true)
-                            }) store.remove(setOf(folder.source.id))
+                val destinations = task.report?.completed.orEmpty().mapTo(HashSet()) { it.volume to it.path }
+                val affected = plan.folders.filter { it.wasEmpty || (it.volume to it.path) in destinations }
+                if (affected.isNotEmpty()) {
+                    val remaining = repository.loadVideos()
+                    val used = remaining.mapTo(HashSet()) { it.bucketId }
+                    val occupied = remaining.mapTo(HashSet()) { it.volumeName to it.relativePath.lowercase(java.util.Locale.ROOT) }
+                    for (folder in affected) {
+                        val oldLocation = folder.source.volumeName to folder.source.relativePath.lowercase(java.util.Locale.ROOT)
+                        store.recordTransfer(folder.source.id, folder.volume, folder.path, used,
+                            sourceVacated = !plan.copy && oldLocation !in occupied)
                     }
                 }
             }

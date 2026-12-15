@@ -100,12 +100,7 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="关于">
-        <Preference android:key="version" android:title="版本" android:selectable="false" />
-        <Preference android:key="author" android:title="作者" android:summary="白毛不吃折耳根"
-            android:selectable="false" />
-        <Preference android:key="github" android:title="GitHub" android:summary="BoogiePop-13"
-            android:selectable="false" />
-        <Preference android:key="licenses" android:title="图标与开源许可" />
+        <Preference android:key="about" android:title="关于 VideoLib" />
     </PreferenceCategory>
 
 </PreferenceScreen>

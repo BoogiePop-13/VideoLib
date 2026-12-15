@@ -56,9 +56,9 @@ internal fun gridThumbPx(columns: Int, horizontalPaddingDp: Int = 16, gapDp: Int
 fun VideoGrid(
     items: List<VideoItem>,
     repository: VideoRepository,
-    selection: Set<Long>,
+    selection: Set<String>,
     selectionMode: Boolean,
-    resumePositions: Map<Long, Long> = emptyMap(),
+    resumePositions: Map<String, Long> = emptyMap(),
     header: (@Composable () -> Unit)? = null,
     columns: Int = 3,
     state: LazyGridState = rememberLazyGridState(),
@@ -84,15 +84,15 @@ fun VideoGrid(
         if (header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        items(items, key = { it.id }) { item ->
+        items(items, key = { it.uriString }) { item ->
             VideoCell(
                 item = item,
                 repository = repository,
-                selected = selection.contains(item.id),
+                selected = selection.contains(item.uriString),
                 selectionMode = selectionMode,
                 aspect = if (columns == 2) 16f / 9f else 1f,
                 thumbSize = gridThumbPx(columns),
-                resumeMs = resumePositions[item.id] ?: 0L,
+                resumeMs = resumePositions[item.uriString] ?: 0L,
                 onClick = { onClick(item) },
                 onLongClick = { onLongClick(item) },
             )

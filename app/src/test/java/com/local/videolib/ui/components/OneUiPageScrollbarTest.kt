@@ -34,4 +34,16 @@ class OneUiPageScrollbarTest {
         assertEquals(ScrollbarThumb(0f, 240f), calculateScrollbarThumb(-20, 2000, 800, 600f, 48f))
         assertEquals(ScrollbarThumb(360f, 240f), calculateScrollbarThumb(1500, 2000, 800, 600f, 48f))
     }
+
+    @Test fun dragKeepsTheInitialGrabPositionAndScalesWithThumbTravel() {
+        assertEquals(0.25f, scrollbarDragFraction(100f, 400f, 0f), 0f)
+        assertEquals(0.5f, scrollbarDragFraction(100f, 400f, 100f), 0f)
+        assertEquals(0.125f, scrollbarDragFraction(100f, 400f, -50f), 0f)
+    }
+
+    @Test fun dragProgressClampsAtBothEndsAndHandlesNoTravel() {
+        assertEquals(0f, scrollbarDragFraction(100f, 400f, -500f), 0f)
+        assertEquals(1f, scrollbarDragFraction(100f, 400f, 500f), 0f)
+        assertEquals(0f, scrollbarDragFraction(0f, 0f, 20f), 0f)
+    }
 }

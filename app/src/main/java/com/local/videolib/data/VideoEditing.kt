@@ -1,6 +1,6 @@
 package com.local.videolib.data
 
-internal fun singleVideoForEditing(videos: List<VideoItem>, selectedIds: Set<Long>): VideoItem? {
+internal fun singleVideoForEditing(videos: List<VideoItem>, selectedIds: Set<String>): VideoItem? {
     val id = selectedIds.singleOrNull() ?: return null
-    return videos.firstOrNull { it.id == id }
+    return videos.singleOrNull { it.uriString == id }
 }

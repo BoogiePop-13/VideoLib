@@ -20,25 +20,29 @@ internal fun rememberLibraryScrollPosition(): LibraryScrollPosition {
 }
 
 internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyListState) {
-    private data class Anchor(val id: Long, val index: Int)
+    private data class Anchor(val id: Any, val index: Int)
 
     // A grid can only place the whole row. Remember the actual item across further view changes.
     private var restoredAnchor: Anchor? = null
 
     val trackMovement = Modifier.nestedScroll(object : NestedScrollConnection {
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (consumed.y != 0f) restoredAnchor = null
+            if (consumed.y != 0f) clearRestoredAnchor()
             return Offset.Zero
         }
     })
 
-    fun reset() {
+    fun clearRestoredAnchor() {
         restoredAnchor = null
+    }
+
+    fun reset() {
+        clearRestoredAnchor()
         grid.requestScrollToItem(0)
         list.requestScrollToItem(0)
     }
 
-    fun <T> changeView(fromMode: Int, toMode: Int, headerHeight: Int, items: List<T>, idOf: (T) -> Long) {
+    fun <T> changeView(fromMode: Int, toMode: Int, headerHeight: Int, items: List<T>, idOf: (T) -> Any) {
         if (fromMode == toMode) return
         fun resolve(anchor: Anchor): Anchor? {
             if (items.getOrNull(anchor.index - 1)?.let(idOf) == anchor.id) return anchor
@@ -57,10 +61,10 @@ internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyList
         if (mode == 2) {
             if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return null
             val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset + it.size > headerHeight }
-            return item?.let { Anchor(it.key as Long, it.index) }
+            return item?.let { Anchor(it.key, it.index) }
         }
         if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) return null
         val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset.y + it.size.height > headerHeight }
-        return item?.let { Anchor(it.key as Long, it.index) }
+        return item?.let { Anchor(it.key, it.index) }
     }
 }

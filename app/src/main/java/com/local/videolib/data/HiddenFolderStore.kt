@@ -13,6 +13,13 @@ class HiddenFolderStore(context: Context) {
         prefs.edit().putStringSet(KEY, ids.map { it.toString() }.toSet()).apply()
     }
 
+    internal fun update(transform: (Set<Long>) -> Set<Long>): Set<Long> = synchronized(prefs) {
+        val current = load()
+        val next = transform(current)
+        if (next != current) save(next)
+        next
+    }
+
     private companion object {
         const val KEY = "ids"
     }

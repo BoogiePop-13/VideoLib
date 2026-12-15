@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dev.oneuiproject.oneui.layout.AppInfoLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/about_layout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/settings_canvas">
+
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/about_github"
+        style="@style/OneUI.ContainedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/about_github"
+        android:theme="@style/OneUI.ContainedButtonTheme" />
+
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/about_licenses"
+        style="@style/OneUI.ContainedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/about_licenses"
+        android:theme="@style/OneUI.ContainedButtonTheme" />
+
+</dev.oneuiproject.oneui.layout.AppInfoLayout>

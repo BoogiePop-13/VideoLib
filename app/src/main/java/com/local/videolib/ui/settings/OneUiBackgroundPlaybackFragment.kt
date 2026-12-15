@@ -8,7 +8,9 @@ import com.local.videolib.R
 import dev.oneuiproject.oneui.ktx.onNewValue
 
 class OneUiBackgroundPlaybackFragment : OneUiGlassPreferenceFragment() {
-    private val viewModel by activityViewModels<SettingsViewModel>()
+    private val viewModel by activityViewModels<SettingsViewModel> {
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(requireActivity().application)
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.oneui_background_playback, rootKey)

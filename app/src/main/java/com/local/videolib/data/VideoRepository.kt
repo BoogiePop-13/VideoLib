@@ -209,7 +209,7 @@ class VideoRepository private constructor(private val context: Context) {
      */
     suspend fun thumbnail(item: VideoItem, sizePx: Int = 480): Bitmap? {
         val bucket = bucketOf(sizePx)
-        val key = "v2_${item.id}_${item.dateModified}_${item.sizeBytes}_$bucket"
+        val key = thumbnailKey(item, bucket)
         val generation = cacheGeneration
 
         thumbCache.get(key)?.let { return it }

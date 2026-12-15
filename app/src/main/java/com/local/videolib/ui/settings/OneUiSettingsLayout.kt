@@ -145,10 +145,15 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
                 }
             }
         }
-        return observeHeader(list, glass, ::updatePadding,
+        val header = observeHeader(list, glass, ::updatePadding,
             contentTop = { origin -> origin + (list.getChildAt(0)?.y ?: list.paddingTop.toFloat()) },
             contentLeft = { origin -> origin + (list.getChildAt(0)?.left ?: list.paddingLeft) },
         )
+        val scrollbarDrag = list.attachSettingsScrollbarDrag()
+        return AutoCloseable {
+            scrollbarDrag.close()
+            header.close()
+        }
     }
 
     /** Compose supplies its first-item offset while the native app bar owns nested scrolling. */

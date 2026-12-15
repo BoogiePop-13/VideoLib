@@ -41,23 +41,24 @@ class PrefsStore(context: Context) {
         get() = prefs.getBoolean(KEY_FINE_SCRUBBING, false)
         set(value) = prefs.edit().putBoolean(KEY_FINE_SCRUBBING, value).apply()
 
-    fun resumePosition(videoId: Long): Long = prefs.getLong("pos_$videoId", 0L)
+    fun resumePosition(videoId: String): Long = prefs.getLong("pos_$videoId", 0L)
 
-    fun saveResumePosition(videoId: Long, positionMs: Long) {
-        if (videoId < 0) return
+    fun saveResumePosition(videoId: String, positionMs: Long) {
+        if (!videoId.startsWith(LIBRARY_URI_PREFIX)) return
         prefs.edit().putLong("pos_$videoId", positionMs.coerceAtLeast(0L)).apply()
     }
 
-    fun clearResumePosition(videoId: Long) {
+    fun clearResumePosition(videoId: String) {
         prefs.edit().remove("pos_$videoId").apply()
     }
 
     /** 所有已记录播放进度的视频，用于网格上的"继续播放"进度条 */
-    fun allResumePositions(): Map<Long, Long> =
+    fun allResumePositions(): Map<String, Long> =
         prefs.all.entries
             .mapNotNull { (key, value) ->
                 if (!key.startsWith("pos_")) return@mapNotNull null
-                val id = key.removePrefix("pos_").toLongOrNull() ?: return@mapNotNull null
+                val id = key.removePrefix("pos_")
+                if (!id.startsWith(LIBRARY_URI_PREFIX)) return@mapNotNull null
                 val pos = (value as? Long) ?: return@mapNotNull null
                 if (pos <= 3_000L) null else id to pos
             }

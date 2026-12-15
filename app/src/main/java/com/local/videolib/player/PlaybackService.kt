@@ -225,7 +225,7 @@ class PlaybackService : MediaSessionService() {
         if (!external && uri.authority != "media") return SessionError.ERROR_BAD_VALUE
         val id = args.getLong(ARG_ID, -1L)
         if (!external && id < 0) return SessionError.ERROR_BAD_VALUE
-        val key = if (external) ExternalVideoPolicy.mediaKey(uri.toString()) else id.toString()
+        val key = if (external) ExternalVideoPolicy.mediaKey(uri.toString()) else uri.toString()
         persistPosition()
         visible = true
         audioOnly = false
@@ -251,7 +251,7 @@ class PlaybackService : MediaSessionService() {
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(args.getString(ARG_TITLE, "视频库"))
                     .setExtras(Bundle().apply { putString(ARG_URI, uri.toString()) }).build())
                 .build()
-            val resume = if (external) 0L else prefs.resumePosition(id).takeIf { it > 3_000L } ?: 0L
+            val resume = if (external) 0L else prefs.resumePosition(key).takeIf { it > 3_000L } ?: 0L
             player.setMediaItem(item, resume)
             player.setPlaybackSpeed(PlaybackMemoryStore(this).preference(key).speed)
             player.prepare()
@@ -391,7 +391,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun persistPosition() {
-        progressCheckpoint.persist(player.currentMediaItem?.mediaId?.toLongOrNull(), player.duration,
+        progressCheckpoint.persist(player.currentMediaItem?.mediaId, player.duration,
             player.currentPosition, ended = player.playbackState == Player.STATE_ENDED)
     }
 
