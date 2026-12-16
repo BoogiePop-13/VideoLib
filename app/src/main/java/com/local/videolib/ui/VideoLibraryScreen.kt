@@ -251,9 +251,9 @@ fun VideoLibraryScreen() {
 
     val showSearch = searchActive && !selecting && !folderSelecting
 
-    val librarySurface = MaterialTheme.colorScheme.surface
-    val homeCanvas = if (isSystemInDarkTheme()) librarySurface else colorResource(R.color.settings_canvas)
-    val pageCanvas = if (folder == null) homeCanvas else librarySurface
+    // Keep both panes and the edge gradients on the same canvas throughout the folder slide.
+    val pageCanvas = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface
+        else colorResource(R.color.library_light_canvas)
 
     val pageTitle = when {
         folder != null -> folder.name
@@ -369,7 +369,7 @@ fun VideoLibraryScreen() {
                                 .fillMaxSize()
                                 .hazeSource(hazeState)
                                 // 页面底色参与采样，顶部和底部药丸自身不进入采样。
-                                .background(homeCanvas),
+                                .background(pageCanvas),
                             userScrollEnabled = folder == null && !selecting && !folderSelecting,
                             beyondViewportPageCount = 1,
                         ) { currentTab ->
@@ -429,7 +429,8 @@ fun VideoLibraryScreen() {
                             ) {
                                 Surface(
                                     modifier = Modifier.fillMaxSize().hazeSource(hazeState),
-                                    color = MaterialTheme.colorScheme.surface,
+                                    color = pageCanvas,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     VideosPane(
                                         items = if (folder != null) controller.visibleVideos else folderItemsSnapshot,

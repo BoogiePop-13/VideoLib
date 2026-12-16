@@ -3,7 +3,6 @@ package com.local.videolib.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import com.local.videolib.ui.components.animateGrayColor
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,7 +105,6 @@ private fun VideoCell(
     onLongClick: () -> Unit,
 ) {
     val thumb by rememberVideoThumbnail(repository, item, thumbSize)
-    val selectionColor by animateGrayColor(MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.28f else 0f))
 
     Box(
         modifier = Modifier
@@ -135,8 +133,6 @@ private fun VideoCell(
                 .background(Color.Black.copy(alpha = 0.55f), ContinuousRoundedShape(4.dp))
                 .padding(horizontal = 5.dp, vertical = 1.dp),
         )
-
-        Box(Modifier.matchParentSize().background(selectionColor))
 
         VideoResumeProgress(resumeMs, item.durationMs, Modifier.align(Alignment.BottomStart))
 

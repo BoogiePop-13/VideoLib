@@ -1,5 +1,8 @@
 package com.local.videolib.ui.components
 
+import android.view.View
+import android.view.ViewConfiguration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
@@ -16,10 +19,15 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -27,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import com.local.videolib.ui.renderPixels
 import com.local.videolib.ui.theme.VideoLibTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +54,57 @@ class OneUiPageScrollbarComposeTest {
     @get:Rule val compose = createAndroidComposeRule<OneUiHeaderTestActivity>()
     private val header = mutableIntStateOf(0)
     private var trackBottomPadding = 0f
+    private lateinit var host: View
+
+    @Test fun idleAndRestoredListsHideTheThumbAndAllowTapsOnTheEdge() {
+        val state = LazyListState()
+        var clicks = 0
+        render(state, onClick = { clicks++ }) {
+            LazyColumn(Modifier.fillMaxSize(), state = state) {
+                items(100) { Box(Modifier.fillMaxWidth().height(56.dp)) }
+            }
+        }
+        assertFalse(thumbVisible())
+        compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
+            click(Offset(width - 12.dp.toPx(), 22.dp.toPx()))
+        }
+        compose.runOnIdle {
+            assertEquals(1, clicks)
+            state.requestScrollToItem(20)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+        assertFalse(thumbVisible())
+    }
+
+    @Test fun switchingPanesDoesNotTransferTheVisibleThumbOrItsFade() {
+        val first = LazyListState()
+        val second = LazyListState(10)
+        var current by mutableStateOf(first)
+        compose.setContent {
+            host = LocalView.current
+            VideoLibTheme {
+                Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("scrollbar-viewport")) {
+                    LazyColumn(Modifier.fillMaxSize(), state = current) {
+                        items(100) { Box(Modifier.fillMaxWidth().height(56.dp)) }
+                    }
+                    OneUiPageScrollbar(current, header)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        revealThumb()
+        compose.runOnIdle { current = second }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(32)
+        assertFalse(thumbVisible())
+        revealThumb()
+        compose.mainClock.advanceTimeBy(
+            ViewConfiguration.getScrollDefaultDelay().toLong() + ViewConfiguration.getScrollBarFadeDuration() + 1500L,
+        )
+        assertFalse(thumbVisible())
+    }
 
     @Test fun draggingTheListThumbReachesBothEnds() {
         val state = LazyListState()
@@ -54,6 +114,7 @@ class OneUiPageScrollbarComposeTest {
             }
         }
 
+        revealThumb()
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
             val x = width - 12.dp.toPx()
             swipe(Offset(x, 22.dp.toPx()), Offset(x, height - 2.dp.toPx()), durationMillis = 180)
@@ -85,6 +146,7 @@ class OneUiPageScrollbarComposeTest {
             }
         }
 
+        revealThumb()
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
             val x = width - 12.dp.toPx()
             swipe(Offset(x, 22.dp.toPx()), Offset(x, height / 2f), durationMillis = 180)
@@ -105,6 +167,7 @@ class OneUiPageScrollbarComposeTest {
             }
         }
 
+        revealThumb()
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
             click(Offset(width - 12.dp.toPx(), height / 2f))
         }
@@ -114,18 +177,37 @@ class OneUiPageScrollbarComposeTest {
         }
     }
 
+    private fun revealThumb() {
+        compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
+            swipe(center, center - Offset(0f, 56.dp.toPx()), durationMillis = 500)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(208)
+        assertTrue("A vertical drag should reveal the thumb", thumbVisible())
+    }
+
+    private fun thumbVisible(): Boolean {
+        val bounds = compose.onNodeWithTag("scrollbar-viewport").fetchSemanticsNode().boundsInRoot
+        val pixels = compose.runOnIdle { host.renderPixels(bounds) }
+        for (x in pixels.width * 9 / 10 until pixels.width) {
+            for (y in 0 until pixels.height) if (pixels[x, y] != Color.White) return true
+        }
+        return false
+    }
+
     private fun render(
         state: ScrollableState,
         onClick: () -> Unit = {},
         content: @Composable () -> Unit,
     ) {
         compose.setContent {
+            host = LocalView.current
             VideoLibTheme {
                 val density = LocalDensity.current
                 val bottomInset = WindowInsets.navigationBars.getBottom(density)
                 val bottomPadding = with(density) { 24.dp.toPx() + if (bottomInset > 0) 12.dp.toPx() else 0f }
                 SideEffect { trackBottomPadding = bottomInset + bottomPadding }
-                Box(Modifier.size(320.dp, 560.dp).testTag("scrollbar-viewport").clickable(onClick = onClick)) {
+                Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("scrollbar-viewport").clickable(onClick = onClick)) {
                     content()
                     OneUiPageScrollbar(state, header)
                 }

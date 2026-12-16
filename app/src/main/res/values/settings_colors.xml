@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="library_splash_background">@android:color/white</color>
+    <color name="library_light_canvas">#F1F1F3</color>
     <color name="settings_canvas">@color/oui_des_round_and_bgcolor</color>
     <color name="settings_card_surface">@color/oui_des_background_color</color>
     <color name="settings_accent">@android:color/system_accent1_600</color>

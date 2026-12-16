@@ -56,10 +56,21 @@ internal fun RecyclerView.applySettingsScrollbarStyle(accentColor: Int): Int {
 internal fun RecyclerView.attachSettingsScrollbarDrag(): AutoCloseable {
     val scrollbar = verticalScrollbarThumbDrawable as? SettingsScrollbarThumb ?: return AutoCloseable {}
     val drag = SettingsScrollbarDrag(this, scrollbar)
+    val firstScroll = object : RecyclerView.OnScrollListener() {
+        override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+            if (dy != 0 && rv.scrollState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                scrollbar.userScrolled = true
+            }
+        }
+    }
+    scrollbar.userScrolled = false
+    addOnScrollListener(firstScroll)
     addOnItemTouchListener(drag)
     return AutoCloseable {
         drag.finish()
         removeOnItemTouchListener(drag)
+        removeOnScrollListener(firstScroll)
+        scrollbar.userScrolled = false
     }
 }
 
@@ -138,12 +149,15 @@ private class SettingsScrollbarDrag(
 /** Keeps SESL's optical horizontal edge and moves its native scroll progress into the list viewport. */
 private class SettingsScrollbarThumb(private val list: RecyclerView, val thumb: Drawable) :
     DrawableWrapper(thumb) {
+    // Preserve the measured thumb width for card alignment even before the first swipe.
+    var userScrolled = false
     private var visibleUntil = 0L
 
     fun isThumbVisible(): Boolean =
-        list.isVerticalScrollBarEnabled && !thumb.bounds.isEmpty && SystemClock.uptimeMillis() < visibleUntil
+        userScrolled && list.isVerticalScrollBarEnabled && !thumb.bounds.isEmpty && SystemClock.uptimeMillis() < visibleUntil
 
     override fun draw(canvas: Canvas) {
+        if (!userScrolled) return
         val height = list.height
         val trackHeight = height - list.paddingTop - list.paddingBottom
         if (trackHeight <= 0) return

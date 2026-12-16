@@ -1,5 +1,7 @@
 package com.local.videolib.ui.settings
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.LayoutInflater
 import android.graphics.Bitmap
@@ -171,6 +173,14 @@ class SettingsHeaderLayoutTest {
         try {
             thumb.setBounds(0, 0, width, thumbHeight)
             thumb.draw(Canvas(bitmap))
+            assertEquals("The thumb must start hidden", 0, Color.alpha(bitmap.getPixel(width / 2, list.paddingTop + 15)))
+            list.scrollBy(0, 40)
+            thumb.draw(Canvas(bitmap))
+            assertEquals("Restoring a position must stay hidden", 0, Color.alpha(bitmap.getPixel(width / 2, list.paddingTop + 15)))
+            dragSettingsList()
+            thumb.alpha = 255
+            thumb.setBounds(0, 0, width, thumbHeight)
+            thumb.draw(Canvas(bitmap))
             val center = width / 2
             val trackHeight = list.height - list.paddingTop - list.paddingBottom
             val halfThumb = thumbHeight * trackHeight / list.height / 2
@@ -186,6 +196,19 @@ class SettingsHeaderLayoutTest {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun dragSettingsList() {
+        val time = SystemClock.uptimeMillis()
+        fun touch(action: Int, y: Float, dt: Long) {
+            val event = MotionEvent.obtain(time, time + dt, action, list.width / 2f, y, 0)
+            try { list.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        val startY = list.height * 0.7f
+        touch(MotionEvent.ACTION_DOWN, startY, 0)
+        touch(MotionEvent.ACTION_MOVE, startY - 80f, 80)
+        touch(MotionEvent.ACTION_MOVE, startY - 150f, 160)
+        touch(MotionEvent.ACTION_CANCEL, startY - 150f, 200)
     }
 
     @Test fun measuringScrollbarRestoresItsBoundsAndFadeAlpha() {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,19 +111,34 @@ internal fun OneUiPageScrollbar(
 
     var dragFraction by remember(state) { mutableStateOf<Float?>(null) }
     val dragging = dragFraction != null
-    var visible by remember(state) { mutableStateOf(true) }
-    LaunchedEffect(state, state.isScrollInProgress, dragging) {
-        visible = true
-        if (!dragging && !state.isScrollInProgress) {
+    var visible by remember(state) { mutableStateOf(false) }
+    // A restored index or a programmatic jump is not a user drag. Observe the actual
+    // gesture, including short swipes that start and end between two compositions.
+    LaunchedEffect(state) {
+        val source = when (state) {
+            is LazyListState -> state.interactionSource
+            is LazyGridState -> state.interactionSource
+            else -> return@LaunchedEffect
+        }
+        source.interactions.collect { if (it is DragInteraction.Start) visible = true }
+    }
+    val scrolling = state.isScrollInProgress
+    LaunchedEffect(state, visible, scrolling, dragging) {
+        if (dragging) {
+            visible = true
+        } else if (visible && !scrolling) {
             delay(ViewConfiguration.getScrollDefaultDelay().toLong())
             visible = false
         }
     }
-    val opacity = animateFloatAsState(
-        if (visible) 1f else 0f,
-        tween(ViewConfiguration.getScrollBarFadeDuration()),
-        label = "pageScrollbar",
-    )
+    // Do not carry an outgoing pane's fade or hit target into the next pane.
+    val opacity = key(state) {
+        animateFloatAsState(
+            if (visible) 1f else 0f,
+            tween(ViewConfiguration.getScrollBarFadeDuration()),
+            label = "pageScrollbar",
+        )
+    }
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val edgeInset = if (direction == LayoutDirection.Rtl) WindowInsets.safeDrawing.getLeft(density, direction)

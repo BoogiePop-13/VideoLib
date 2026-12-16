@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -17,8 +18,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.local.videolib.data.FolderItem
 import com.local.videolib.data.ThumbnailDiskCache
@@ -57,6 +60,7 @@ class LibraryPaneMotionTest {
         FolderItem(index.toLong(), "Folder $index", 1, video)
     }
     private var mode by mutableIntStateOf(0)
+    private var selection by mutableStateOf(emptySet<String>())
 
     @Before fun loadOnlyTheThreeColumnThumbnails() {
         val activity = compose.activity
@@ -97,7 +101,42 @@ class LibraryPaneMotionTest {
         assertNull(repository.cachedThumbnail(video.copy(volumeName = "another_volume"), 300))
     }
 
-    private fun showPane(inFolders: Boolean) {
+    @Test fun selectingAVideoChangesOnlyTheCircleOnItsCover() {
+        showPane(inFolders = false, selecting = true)
+        val video = videos.last()
+        for (layout in 0..2) {
+            compose.runOnIdle { mode = layout }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(900)
+            val image = compose.onNodeWithContentDescription(video.name, useUnmergedTree = true)
+            val bounds = image.fetchSemanticsNode().boundsInRoot
+            fun frame() = compose.runOnIdle { host.renderPixels(bounds) }
+            val before = frame()
+            compose.onNodeWithContentDescription(video.name).performClick()
+            compose.waitForIdle()
+            for (elapsed in listOf(96L, 500L)) {
+                compose.mainClock.advanceTimeBy(elapsed)
+                val after = frame()
+                // The circle is confined to the leading 28 dp. The rest of the frame,
+                // including the duration badge, must be unchanged during and after the stroke.
+                val start = (30 * compose.density.density).toInt()
+                val corner = ((if (layout == 2) 6 else 18) * compose.density.density).toInt()
+                for (y in 3 until before.height step 7) for (x in start until before.width step 7) {
+                    if (x >= before.width - corner && (y < corner || y >= before.height - corner)) continue
+                    assertEquals("Cover in view $layout at ($x,$y)", before[x, y], after[x, y])
+                }
+            }
+            assertEquals(setOf(video.uriString), selection)
+            val center = ((if (layout == 2) 15 else 17) * compose.density.density).toInt()
+            assertTrue(before[center, center] != frame()[center, center])
+            compose.onNodeWithContentDescription(video.name).performClick()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(600)
+            assertTrue(selection.isEmpty())
+        }
+    }
+
+    private fun showPane(inFolders: Boolean, selecting: Boolean = false) {
         compose.setContent {
             host = LocalView.current
             scroll = rememberLibraryScrollPosition()
@@ -108,9 +147,11 @@ class LibraryPaneMotionTest {
                     FoldersPane(folders, repository, emptySet(), false, emptySet(), mode, scroll,
                         active = true, header = header, modifier = pane, onOpen = {}, onLongPress = {})
                 } else {
-                    VideosPane(videos, repository, emptySet(), false, mode, emptyMap(), scroll,
+                    VideosPane(videos, repository, selection, selecting, mode, emptyMap(), scroll,
                         active = true, header = header, manageAccess = null, modifier = pane,
-                        onOpen = {}, onLongPress = {})
+                        onOpen = { video ->
+                            selection = if (video.uriString in selection) emptySet() else setOf(video.uriString)
+                        }, onLongPress = {})
                 }
             }
         }

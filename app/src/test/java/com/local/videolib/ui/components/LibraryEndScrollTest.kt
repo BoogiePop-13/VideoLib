@@ -90,6 +90,11 @@ class LibraryEndScrollTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("library-viewport").performTouchInput {
+            swipe(center, center - Offset(0f, 56.dp.toPx()), durationMillis = 500)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(208)
+        compose.onNodeWithTag("library-viewport").performTouchInput {
             val x = width - 12.dp.toPx()
             swipe(Offset(x, (headerHeight + 4.dp).toPx()), Offset(x, height - 2.dp.toPx()), durationMillis = 180)
         }
