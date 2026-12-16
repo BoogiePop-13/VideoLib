@@ -1,5 +1,8 @@
 package com.local.videolib.ui
 
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import com.local.videolib.ui.components.ContinuousRoundedShape
@@ -14,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -50,12 +55,31 @@ internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
     }.exceptionOrNull()?.message
     val canConfirm = active && validationError == null && !manager.busy && manager.systemRequest == null
     val confirmColor by animateGrayColor(Color.Black.copy(alpha = if (canConfirm) 1f else 0.3f))
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun cancelRename() {
+        if (!active || manager.dialog !== request) return
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        manager.dialog = null
+    }
+    if (active) {
+        // The rename overlay must receive Back before the IME. Unregister as soon
+        // as editing ends, even while AnimatedContent keeps the outgoing pill alive.
+        val dispatcher = LocalActivity.current?.onBackInvokedDispatcher
+        val cancel by rememberUpdatedState(::cancelRename)
+        DisposableEffect(dispatcher) {
+            val callback = OnBackInvokedCallback { cancel() }
+            dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+            onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+        }
+    }
+
     fun confirm() {
         if (!canConfirm) return
         when (request) {
             is ManagementDialog.RenameVideo -> manager.renameVideo(request.video, value.text)
             is ManagementDialog.RenameFolder -> manager.renameFolder(request.folder, request.videos, value.text)
-            else -> Unit
         }
     }
     Box(Modifier.fillMaxWidth().height(56.dp)) {
@@ -79,7 +103,7 @@ internal fun RenamePill(manager: MediaManagementViewModel, active: Boolean) {
                 )
             },
             actions = {
-                IconButton(onClick = { manager.dialog = null }, enabled = active) {
+                IconButton(onClick = ::cancelRename, enabled = active) {
                     Icon(painterResource(R.drawable.ic_lucide_close), "取消重命名", tint = Color.Black, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = ::confirm, enabled = canConfirm) {

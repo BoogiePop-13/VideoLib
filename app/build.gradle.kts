@@ -12,8 +12,8 @@ android {
         applicationId = "com.local.videolib"
         minSdk = 36
         targetSdk = 37
-        versionCode = 174
-        versionName = "0.174"
+        versionCode = 175
+        versionName = "0.175"
         ndk {
             // 真机（骁龙 8 Elite）为 arm64；x86_64 仅用于本机模拟器调试
             abiFilters += listOf("arm64-v8a", "x86_64")

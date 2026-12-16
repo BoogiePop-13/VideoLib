@@ -311,9 +311,10 @@ private fun DestinationForm(
                                         keyboard?.hide()
                                     }
                                 }
-                                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                                    if (page) DestinationFormAction("返回", active, Modifier.fillMaxWidth()) { choosing = false }
-                                    else actions(active)
+                                if (!page) {
+                                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                        actions(active)
+                                    }
                                 }
                             }
                         }
