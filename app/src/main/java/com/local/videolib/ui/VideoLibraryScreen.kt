@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -99,6 +101,15 @@ import kotlinx.coroutines.launch
 private const val ACCESS_NONE = 0
 private const val ACCESS_PARTIAL = 1
 private const val ACCESS_FULL = 2
+
+@Composable
+internal fun rememberLibraryPagerState(controller: LibraryViewModel): PagerState {
+    val pager = rememberPagerState(initialPage = controller.initialLibraryTab) { 2 }
+    LaunchedEffect(controller, pager) {
+        snapshotFlow { pager.settledPage }.collect(controller::onLibraryTabSettled)
+    }
+    return pager
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -142,7 +153,7 @@ fun VideoLibraryScreen() {
         if (access == ACCESS_NONE) requestMediaAccess()
     }
 
-    val pagerState = rememberPagerState { 2 }
+    val pagerState = rememberLibraryPagerState(controller)
     val tab by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
     val tabScope = rememberCoroutineScope()
     val viewMode = controller.viewMode

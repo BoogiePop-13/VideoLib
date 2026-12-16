@@ -165,6 +165,13 @@ class LibraryViewModel(
     private var openFolderId by mutableStateOf(state.get<Long>(KEY_FOLDER))
     val currentFolder: FolderItem? get() = openFolderId?.let(projection.foldersById::get)
 
+    // An existing Android task can still restore its open folder through SavedStateHandle.
+    internal val initialLibraryTab = if (openFolderId != null) 1 else prefs.lastLibraryTab
+
+    internal fun onLibraryTabSettled(tab: Int) {
+        prefs.lastLibraryTab = if (openFolderId != null) 1 else tab
+    }
+
     var hiddenIds by mutableStateOf(hiddenStore.load())
         private set
 
@@ -262,6 +269,7 @@ class LibraryViewModel(
         insideSearch.close()
         openFolderId = folder.id
         state[KEY_FOLDER] = folder.id
+        prefs.lastLibraryTab = 1
         clearSelection()
     }
 

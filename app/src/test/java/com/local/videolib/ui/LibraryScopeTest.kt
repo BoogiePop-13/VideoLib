@@ -61,6 +61,17 @@ class LibraryScopeTest {
         assertTrue(vm.selection.isEmpty())
     }
 
+    @Test fun aNewTaskAfterOpeningAFolderStartsOnFoldersWithoutReopeningTheDirectory() {
+        val input = LibraryProjectionInput(listOf(row(23)))
+        vm.applyProjection(builder.build(input))
+        vm.openFolder(vm.filteredFolders.single())
+        val reopened = LibraryViewModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        store.put("reopened", reopened)
+        reopened.applyProjection(builder.build(input))
+        assertEquals(1, reopened.initialLibraryTab)
+        assertNull(reopened.currentFolder)
+    }
+
     @Test fun aRemovedFolderCannotReselectItselfWhenItsContentsReappear() {
         val input = LibraryProjectionInput(listOf(row(23)))
         vm.applyProjection(builder.build(input))

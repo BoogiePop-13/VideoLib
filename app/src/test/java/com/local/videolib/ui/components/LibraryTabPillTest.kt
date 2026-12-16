@@ -6,11 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,12 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.core.view.descendants
+import androidx.lifecycle.ViewModelProvider
+import com.local.videolib.data.PrefsStore
+import com.local.videolib.ui.LibraryViewModel
+import com.local.videolib.ui.rememberLibraryPagerState
 import com.local.videolib.ui.theme.VideoLibTheme
 import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.abs
@@ -45,14 +51,19 @@ class LibraryTabPillTest {
     @get:Rule val compose = createAndroidComposeRule<OneUiHeaderTestActivity>()
     private lateinit var pager: PagerState
     private var parentCompositions = 0
+    private var launch by mutableIntStateOf(0)
     private var showPill by mutableStateOf(true)
 
     @Before fun composeLibraryTabs() {
+        val provider = compose.runOnUiThread { ViewModelProvider(compose.activity) }
         compose.setContent {
             VideoLibTheme {
-                pager = rememberPagerState { 2 }
+                pager = key(launch) {
+                    val library = remember { provider.get("launch-$launch", LibraryViewModel::class.java) }
+                    rememberLibraryPagerState(library)
+                }
                 val scope = rememberCoroutineScope()
-                val current by remember { derivedStateOf { pager.currentPage } }
+                val current by remember(pager) { derivedStateOf { pager.currentPage } }
                 SideEffect { parentCompositions++ }
                 OneUiCollapsingPage(if (current == 0) "视频" else "文件夹", "", "library", { 0 },
                     onBack = null, hazeState = rememberHazeState(), actions = {}) { header ->
@@ -73,6 +84,46 @@ class LibraryTabPillTest {
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
+    }
+
+    @Test fun newLibraryLaunchRestoresTheLastTabAfterTapsAndSwipes() {
+        compose.mainClock.autoAdvance = true
+        assertEquals(0, compose.runOnIdle { pager.settledPage })
+        compose.onNodeWithTag("library-tab-1").performClick()
+        compose.waitForIdle()
+        assertEquals(1, compose.runOnIdle { pager.settledPage })
+        compose.runOnIdle { launch++ }
+        compose.waitForIdle()
+        assertEquals("A fresh library should open on folders", 1, compose.runOnIdle { pager.currentPage })
+        compose.onNodeWithTag("library-pager").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(0, compose.runOnIdle { pager.settledPage })
+        compose.runOnIdle { launch++ }
+        compose.waitForIdle()
+        assertEquals("A fresh library should follow a swipe back to videos", 0, compose.runOnIdle { pager.currentPage })
+    }
+
+    @Test fun draggingBeyondTheMiddleDoesNotSaveAnUnfinishedSwitch() {
+        val prefs = PrefsStore(compose.activity)
+        val area = compose.onNodeWithTag("library-pager")
+        area.performTouchInput {
+            down(Offset(width * 0.9f, height * 0.5f))
+            moveTo(Offset(width * 0.15f, height * 0.5f), delayMillis = 120)
+        }
+        compose.mainClock.advanceTimeBy(64)
+        compose.runOnIdle {
+            assertEquals(1, pager.currentPage)
+            assertEquals(0, pager.settledPage)
+            assertEquals(0, prefs.lastLibraryTab)
+        }
+        area.performTouchInput {
+            moveTo(Offset(width * 0.9f, height * 0.5f), delayMillis = 120)
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(0, compose.runOnIdle { pager.settledPage })
+        assertEquals(0, prefs.lastLibraryTab)
     }
 
     @Test fun indicatorFollowsThePageOnEveryAnimationFrame() {

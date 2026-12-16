@@ -2,21 +2,32 @@ package com.local.videolib.ui
 
 import android.graphics.RenderNode
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
+import com.local.videolib.data.LibraryProjectionBuilder
+import com.local.videolib.data.LibraryProjectionInput
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.data.SortOption
+import com.local.videolib.data.VideoItem
 import com.local.videolib.ui.components.OneUiHeaderTestActivity
 import com.local.videolib.ui.components.PillMenuOverlayHost
 import com.local.videolib.ui.theme.VideoLibTheme
@@ -38,6 +49,10 @@ import org.robolectric.shadows.ShadowDialog
 class LibraryToolbarSortTest {
     @get:Rule val compose = createAndroidComposeRule<OneUiHeaderTestActivity>()
     private lateinit var library: LibraryViewModel
+    private lateinit var host: View
+    private val overlap = mutableFloatStateOf(1f)
+    private val useHazeSource = mutableStateOf(true)
+    private val backdrop = Color(0xFF385879)
 
     @Before fun render() {
         compose.runOnUiThread {
@@ -45,17 +60,47 @@ class LibraryToolbarSortTest {
             library.updateSort(SortOption.SIZE_DESC)
         }
         compose.setContent {
+            host = LocalView.current
             VideoLibTheme {
                 val haze = rememberHazeState()
                 PillMenuOverlayHost {
-                    Box(Modifier.fillMaxSize().hazeSource(haze))
-                    Box(Modifier.align(Alignment.TopEnd)) {
-                        LibraryToolbar(library, {}, {}, 0, {}, false, {}, {}, haze) { 1f }
+                    Box(Modifier.fillMaxSize().background(backdrop))
+                    if (useHazeSource.value) Box(Modifier.fillMaxSize().hazeSource(haze))
+                    Box(Modifier.align(Alignment.TopEnd).testTag("tools")) {
+                        LibraryToolbar(library, {}, {}, 0, {}, false, {}, {}, haze) { overlap.floatValue }
                     }
                 }
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun folderPillRevealsOnlyOnOverlapAndLeavesTheActionsAtTheTop() {
+        compose.runOnIdle {
+            // Native CPU rendering can sample the tint, but has no RenderScript input surface.
+            useHazeSource.value = false
+            val video = VideoItem(1L, "content://media/external_primary/video/media/1", "sample.mp4",
+                6000L, 2048L, 7L, "Camera", 100L, "DCIM/Camera/")
+            library.applyProjection(LibraryProjectionBuilder().build(LibraryProjectionInput(listOf(video))))
+            library.openFolder(library.filteredFolders.single())
+            assertNotNull(library.currentFolder)
+        }
+        fun backgroundAt(fraction: Float): Color {
+            compose.runOnIdle { overlap.floatValue = fraction }
+            compose.waitForIdle()
+            val bounds = compose.onNodeWithTag("tools").fetchSemanticsNode().boundsInRoot
+            val frame = compose.runOnIdle { host.renderPixels(bounds) }
+            // Above the center icon, inside the straight section of the glass surface.
+            return frame[frame.width / 2, frame.height / 8]
+        }
+        assertEquals(backdrop, backgroundAt(0f))
+        val partial = backgroundAt(0.5f)
+        val full = backgroundAt(1f)
+        assertTrue(partial.red > backdrop.red && partial.red < full.red)
+        assertEquals(backdrop, backgroundAt(0f))
+        for (icon in listOf("切换视图", "搜索", "更多")) {
+            compose.onNodeWithContentDescription(icon).assertIsDisplayed().assertIsEnabled()
+        }
     }
 
     private fun openSort(): AlertDialog {

@@ -112,6 +112,15 @@ class PrefsStore(context: Context) {
             continueOnScreenOff = backgroundOnScreenOffEnabled,
         )
 
+    /** Only persist the library tab, not a folder ID, search or selection. */
+    internal var lastLibraryTab: Int
+        get() = prefs.getInt(KEY_LAST_LIBRARY_TAB, 0).takeIf { it in 0..1 } ?: 0
+        set(value) {
+            if (value in 0..1 && lastLibraryTab != value) {
+                prefs.edit { putInt(KEY_LAST_LIBRARY_TAB, value) }
+            }
+        }
+
     /** 视图模式：0 三列 / 1 两列 / 2 列表 */
     var viewMode: Int
         get() = prefs.getInt(KEY_VIEW_MODE, 0)
@@ -134,6 +143,7 @@ class PrefsStore(context: Context) {
         const val KEY_LONG_PRESS_SPEED = "long_press_speed"
         const val KEY_SEEK_PREVIEW = "seek_preview_enabled"
         const val KEY_FINE_SCRUBBING = "fine_scrubbing_enabled"
+        const val KEY_LAST_LIBRARY_TAB = "last_library_tab"
         const val KEY_VIEW_MODE = "view_mode"
         const val KEY_AUTO_PIP = "pip_enabled"
         const val KEY_BACKGROUND_PLAYBACK = "background_playback"

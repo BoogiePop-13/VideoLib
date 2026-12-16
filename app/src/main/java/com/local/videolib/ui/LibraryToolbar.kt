@@ -93,7 +93,7 @@ internal fun LibraryToolbar(
         LibrarySelection.areAllSelected(edit.folderSelection, controller.filteredFolderIds)
     } else controller.allVideosSelected
     val isHome = controller.currentFolder == null
-    val materialOpacity = if (isHome) headerOverlap() else 1f
+    val materialOpacity = headerOverlap()
 
     // 只有操作按钮在药丸里；两种状态使用相同尺寸，切换编辑态时右上角不会跳动
     LibraryPillSurface(
