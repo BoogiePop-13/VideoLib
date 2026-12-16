@@ -8,7 +8,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.MaterialTheme
@@ -45,8 +44,8 @@ internal fun VideosPane(
     selecting: Boolean,
     viewMode: Int,
     resumePositions: Map<String, Long>,
-    gridState: LazyGridState,
-    listState: LazyListState,
+    scroll: LibraryScrollPosition,
+    active: Boolean,
     header: @Composable () -> Unit,
     manageAccess: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -60,39 +59,43 @@ internal fun VideosPane(
             action = manageAccess?.let { "管理视频权限" },
             onAction = manageAccess ?: {},
         )
-    } else if (viewMode != 2) {
-        VideoGrid(
-            items = items,
-            repository = repository,
-            selection = selection,
-            columns = if (viewMode == 1) 2 else 3,
-            selectionMode = selecting,
-            resumePositions = resumePositions,
-            state = gridState,
-            header = header,
-            modifier = modifier,
-            topPadding = 0.dp,
-            bottomPadding = 118.dp,
-            onClick = onOpen,
-            onLongClick = onLongPress,
-        )
-    } else {
-        VideoList(
-            items = items,
-            repository = repository,
-            selection = selection,
-            resumePositions = resumePositions,
-            state = listState,
-            header = header,
-            selectionMode = selecting,
-            modifier = modifier,
-            topPadding = 0.dp,
-            bottomPadding = 118.dp,
-            onClick = onOpen,
-            onLongClick = onLongPress,
-        )
+    } else LibraryViewTransition(viewMode, active, VideoRowCorner, modifier.then(scroll.trackMovement)) { layout ->
+        if (layout != 2) {
+            VideoGrid(
+                items = items,
+                repository = repository,
+                selection = selection,
+                columns = if (layout == 1) 2 else 3,
+                selectionMode = selecting,
+                resumePositions = resumePositions,
+                state = scroll.gridFor(layout),
+                header = header,
+                modifier = Modifier.fillMaxSize(),
+                topPadding = 0.dp,
+                bottomPadding = 118.dp,
+                onClick = onOpen,
+                onLongClick = onLongPress,
+            )
+        } else {
+            VideoList(
+                items = items,
+                repository = repository,
+                selection = selection,
+                resumePositions = resumePositions,
+                state = scroll.list,
+                header = header,
+                selectionMode = selecting,
+                modifier = Modifier.fillMaxSize(),
+                topPadding = 0.dp,
+                bottomPadding = 118.dp,
+                onClick = onOpen,
+                onLongClick = onLongPress,
+            )
+        }
     }
 }
+
+private val VideoRowCorner = 6.dp
 
 @Composable
 private fun VideoList(
@@ -152,14 +155,14 @@ private fun VideoListRow(
             .fillMaxWidth()
             .background(selectionColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .width(88.dp)
                 .height(50.dp)
-                .clip(ContinuousRoundedShape(6.dp))
+                .libraryCover(item.uriString, VideoRowCorner)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             thumb?.let {
@@ -181,7 +184,9 @@ private fun VideoListRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+        Column(
+            modifier = Modifier.weight(1f).libraryCaption().padding(start = 12.dp, end = 16.dp),
+        ) {
             Text(
                 text = item.name,
                 fontSize = 16.sp,

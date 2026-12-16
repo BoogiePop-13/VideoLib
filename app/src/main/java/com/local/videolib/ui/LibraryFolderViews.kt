@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,8 +43,59 @@ import com.local.videolib.data.FolderItem
 import com.local.videolib.data.VideoRepository
 import com.local.videolib.ui.components.ContinuousRoundedShape
 
+private val FolderRowCorner = 8.dp
+
 @Composable
-internal fun FolderGrid(
+internal fun FoldersPane(
+    folders: List<FolderItem>,
+    repository: VideoRepository,
+    hiddenIds: Set<Long>,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
+    viewMode: Int,
+    scroll: LibraryScrollPosition,
+    active: Boolean,
+    header: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpen: (FolderItem) -> Unit,
+    onLongPress: (FolderItem) -> Unit,
+) {
+    LibraryViewTransition(viewMode, active, FolderRowCorner, modifier.then(scroll.trackMovement)) { layout ->
+        if (layout != 2) {
+            FolderGrid(
+                folders = folders,
+                repository = repository,
+                hiddenIds = hiddenIds,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+                columns = if (layout == 1) 2 else 3,
+                state = scroll.gridFor(layout),
+                header = header,
+                modifier = Modifier.fillMaxSize(),
+                bottomPadding = 118.dp,
+                onOpen = onOpen,
+                onLongPress = onLongPress,
+            )
+        } else {
+            FolderRows(
+                folders = folders,
+                repository = repository,
+                hiddenIds = hiddenIds,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+                state = scroll.list,
+                header = header,
+                modifier = Modifier.fillMaxSize(),
+                bottomPadding = 118.dp,
+                onOpen = onOpen,
+                onLongPress = onLongPress,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderGrid(
     folders: List<FolderItem>,
     repository: VideoRepository,
     hiddenIds: Set<Long>,
@@ -117,7 +166,7 @@ private fun FolderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(ContinuousRoundedShape(18.dp))
+                .libraryCover(folder.id, 18.dp)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             if (folder.cover == null) Icon(
@@ -153,26 +202,28 @@ private fun FolderCard(
                 }
             }
         }
-        Text(
-            text = folder.name,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
-        )
-        Text(
-            text = "${folder.count} · ${folder.relativePath.trimEnd('/')}",
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
-        )
+        Column(Modifier.libraryCaption(besideCover = false)) {
+            Text(
+                text = folder.name,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            )
+            Text(
+                text = "${folder.count} · ${folder.relativePath.trimEnd('/')}",
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
+            )
+        }
     }
 }
 
 @Composable
-internal fun FolderRows(
+private fun FolderRows(
     folders: List<FolderItem>,
     repository: VideoRepository,
     selectionMode: Boolean,
@@ -225,13 +276,13 @@ private fun FolderRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .clip(ContinuousRoundedShape(8.dp))
+                .libraryCover(folder.id, FolderRowCorner)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             if (folder.cover == null) Icon(
@@ -254,7 +305,9 @@ private fun FolderRow(
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+        Column(
+            modifier = Modifier.weight(1f).libraryCaption().padding(start = 12.dp, end = 16.dp),
+        ) {
             Text(
                 text = folder.name,
                 fontSize = 16.sp,

@@ -58,7 +58,7 @@ class LibraryScrollPositionTest {
                         items(entries, key = { it }) { Spacer(Modifier.height(60.dp)) }
                     }
                 } else {
-                    LazyVerticalGrid(GridCells.Fixed(if (mode == 0) 3 else 2), modifier, state = position.grid) {
+                    LazyVerticalGrid(GridCells.Fixed(if (mode == 0) 3 else 2), modifier, state = position.gridFor(mode)) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(72.dp)) }
                         items(entries, key = { it }) { Spacer(Modifier.height(76.dp)) }
                     }
@@ -82,7 +82,7 @@ class LibraryScrollPositionTest {
         changeMode(0)
         compose.onNodeWithTag("media").performTouchInput { swipeUp(durationMillis = 750) }
         val nextAnchor = compose.runOnIdle {
-            position.grid.layoutInfo.visibleItemsInfo
+            position.gridFor(mode).layoutInfo.visibleItemsInfo
                 .first { it.index > 0 && it.offset.y + it.size.height > headerHeight }.key
         }
         assertNotEquals(122L, nextAnchor)
@@ -97,8 +97,8 @@ class LibraryScrollPositionTest {
         assertNotEquals(100L, anchor)
         changeMode(0)
         compose.runOnIdle {
-            assertFalse(position.grid.canScrollForward)
-            assertFalse(position.grid.canScrollBackward)
+            assertFalse(position.gridFor(mode).canScrollForward)
+            assertFalse(position.gridFor(mode).canScrollBackward)
         }
         changeMode(2)
         compose.runOnIdle { assertEquals(anchor, firstVisibleListId()) }
@@ -133,9 +133,9 @@ class LibraryScrollPositionTest {
 
     private fun assertGridContainsAnchorAtHeader(id: Long) {
         compose.runOnIdle {
-            val anchor = position.grid.layoutInfo.visibleItemsInfo.first { it.key == id }
+            val anchor = position.gridFor(mode).layoutInfo.visibleItemsInfo.first { it.key == id }
             assertEquals(headerHeight, anchor.offset.y)
-            assertTrue(anchor.offset.y < position.grid.layoutInfo.viewportEndOffset)
+            assertTrue(anchor.offset.y < position.gridFor(mode).layoutInfo.viewportEndOffset)
         }
     }
 }

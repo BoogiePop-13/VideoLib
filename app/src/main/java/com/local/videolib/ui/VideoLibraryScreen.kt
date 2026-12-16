@@ -21,7 +21,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -36,14 +35,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -63,7 +60,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,8 +67,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
@@ -86,7 +80,6 @@ import com.local.videolib.data.VideoItem
 import com.local.videolib.data.VideoRepository
 import com.local.videolib.data.singleVideoForEditing
 import com.local.videolib.player.PlayerActivity
-import com.local.videolib.ui.components.ContinuousPillShape
 import com.local.videolib.ui.components.ContinuousRoundedShape
 import com.local.videolib.ui.components.EditPillAction
 import com.local.videolib.ui.components.EditPillContent
@@ -99,7 +92,6 @@ import com.local.videolib.ui.components.LibraryTabPill
 import com.local.videolib.ui.components.OneUiCollapsingPage
 import com.local.videolib.ui.components.OneUiEmptyContent
 import com.local.videolib.ui.components.OneUiLoadingIndicator
-import com.local.videolib.ui.components.animateGrayColor
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -163,12 +155,6 @@ fun VideoLibraryScreen() {
     val videoScroll = rememberLibraryScrollPosition()
     val folderScroll = rememberLibraryScrollPosition()
     val folderVideosScroll = rememberLibraryScrollPosition()
-    val videoGridState = videoScroll.grid
-    val videoListState = videoScroll.list
-    val folderGridState = folderScroll.grid
-    val folderListState = folderScroll.list
-    val folderVideosGridState = folderVideosScroll.grid
-    val folderVideosListState = folderVideosScroll.list
     var headerHeight by remember { mutableStateOf<IntState?>(null) }
 
     var editorOpening by rememberSaveable { mutableStateOf(false) }
@@ -264,7 +250,6 @@ fun VideoLibraryScreen() {
     val folderSelectionTitle = if (folderSelecting) "${scopedFolderSelection.size} 已选择" else null
 
     val showSearch = searchActive && !selecting && !folderSelecting
-    val contentTopPadding = 0.dp
 
     val librarySurface = MaterialTheme.colorScheme.surface
     val homeCanvas = if (isSystemInDarkTheme()) librarySurface else colorResource(R.color.settings_canvas)
@@ -286,6 +271,7 @@ fun VideoLibraryScreen() {
         tab == 0 -> videoScroll
         else -> folderScroll
     }
+    val pageGrid = pageScroll.gridFor(viewMode)
     val hasContent = if (folder != null || tab == 0) controller.visibleVideos.isNotEmpty()
         else controller.filteredFolders.isNotEmpty()
     OneUiCollapsingPage(
@@ -293,17 +279,17 @@ fun VideoLibraryScreen() {
         subtitle = if (selectionTitle == null) pageSubtitle else "",
         pageKey = folder?.id?.let { "folder:$it" } ?: "library",
         scrollOffset = {
-            val index = if (viewMode == 2) pageScroll.list.firstVisibleItemIndex else pageScroll.grid.firstVisibleItemIndex
+            val index = if (viewMode == 2) pageScroll.list.firstVisibleItemIndex else pageGrid.firstVisibleItemIndex
             if (index > 0) Int.MAX_VALUE else if (viewMode == 2) {
                 pageScroll.list.firstVisibleItemScrollOffset
-            } else pageScroll.grid.firstVisibleItemScrollOffset
+            } else pageGrid.firstVisibleItemScrollOffset
         },
         onBack = if (folder != null && !selecting) ({ controller.closeFolder() }) else null,
         hazeState = hazeState,
         modifier = Modifier.background(pageCanvas),
         edgeColor = pageCanvas,
         scrollState = if (!hasContent || controller.loading || access == ACCESS_NONE) null
-            else if (viewMode == 2) pageScroll.list else pageScroll.grid,
+            else if (viewMode == 2) pageScroll.list else pageGrid,
         onScrollbarDrag = pageScroll::clearRestoredAnchor,
         allowActionShadowOverflow = true,
         actions = { headerOverlap ->
@@ -395,11 +381,11 @@ fun VideoLibraryScreen() {
                                 selecting = selecting,
                                 viewMode = viewMode,
                                 resumePositions = controller.resumePositions,
-                                gridState = videoGridState,
-                                listState = videoListState,
+                                scroll = videoScroll,
+                                active = pageScroll === videoScroll,
                                 header = contentHeader,
                                 manageAccess = manageAccess,
-                                modifier = contentModifier.then(videoScroll.trackMovement),
+                                modifier = contentModifier,
                                 onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
                                 onLongPress = controller::toggle,
                             )
@@ -412,34 +398,18 @@ fun VideoLibraryScreen() {
                                     action = manageAccess?.let { "管理视频权限" },
                                     onAction = manageAccess ?: {},
                                 )
-                            } else if (viewMode != 2) {
-                                FolderGrid(
-                                    folders = folders,
-                                    repository = repository,
-                                    columns = if (viewMode == 1) 2 else 3,
-                                    selectionMode = folderSelecting,
-                                    selectedIds = scopedFolderSelection,
-                                    hiddenIds = controller.hiddenIds,
-                                    state = folderGridState,
-                                    header = contentHeader,
-                                    modifier = contentModifier.then(folderScroll.trackMovement),
-                                    topPadding = contentTopPadding,
-                                    bottomPadding = 118.dp,
-                                    onOpen = { f -> if (folderSelecting) edit.toggleFolder(f.id) else controller.openFolder(f) },
-                                    onLongPress = { edit.startFolder(it.id) },
-                                )
                             } else {
-                                FolderRows(
+                                FoldersPane(
                                     folders = folders,
                                     repository = repository,
                                     selectionMode = folderSelecting,
                                     selectedIds = scopedFolderSelection,
-                                    state = folderListState,
-                                    header = contentHeader,
                                     hiddenIds = controller.hiddenIds,
-                                    modifier = contentModifier.then(folderScroll.trackMovement),
-                                    topPadding = contentTopPadding,
-                                    bottomPadding = 118.dp,
+                                    viewMode = viewMode,
+                                    scroll = folderScroll,
+                                    active = pageScroll === folderScroll,
+                                    header = contentHeader,
+                                    modifier = contentModifier,
                                     onOpen = { f -> if (folderSelecting) edit.toggleFolder(f.id) else controller.openFolder(f) },
                                     onLongPress = { edit.startFolder(it.id) },
                                 )
@@ -468,11 +438,11 @@ fun VideoLibraryScreen() {
                                         selecting = selecting,
                                         viewMode = viewMode,
                                         resumePositions = controller.resumePositions,
-                                        gridState = folderVideosGridState,
-                                        listState = folderVideosListState,
+                                        scroll = folderVideosScroll,
+                                        active = pageScroll === folderVideosScroll,
                                         header = contentHeader,
                                         manageAccess = manageAccess,
-                                        modifier = contentModifier.then(folderVideosScroll.trackMovement),
+                                        modifier = contentModifier,
                                         onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
                                         onLongPress = controller::toggle,
                                     )
@@ -620,44 +590,6 @@ fun VideoLibraryScreen() {
 
     }
     MediaManagementDialogs(manager, hazeState, controller.folders, controller.currentFolder, controller.refreshError, controller::refreshAfterVideoEditing)
-}
-
-@Composable
-internal fun SelectionCircle(
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    subtle: Boolean = false,
-    onClick: (() -> Unit)? = null,
-) {
-    val selectedColor = MaterialTheme.colorScheme.primary
-    val fillColor by animateGrayColor(
-        if (selected) selectedColor else if (subtle) Color.Transparent else MaterialTheme.colorScheme.surface,
-    )
-    val borderColor by animateGrayColor(
-        if (selected) selectedColor else if (subtle) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-    )
-    val checkAlpha = animateFloatAsState(if (selected) 1f else 0f,
-        tween(180, easing = FastOutSlowInEasing), label = "selectionCheck")
-    Box(
-        modifier = modifier
-            .size(22.dp)
-            .clip(ContinuousPillShape)
-            .background(fillColor)
-            .border(
-                width = 1.5.dp,
-                color = borderColor,
-                shape = ContinuousPillShape,
-            )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-                painter = painterResource(R.drawable.ic_lucide_check),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(14.dp).graphicsLayer { alpha = checkAlpha.value },
-            )
-    }
 }
 
 @Composable

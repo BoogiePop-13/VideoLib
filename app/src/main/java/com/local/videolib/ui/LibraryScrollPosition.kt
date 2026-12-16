@@ -14,12 +14,22 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 @Composable
 internal fun rememberLibraryScrollPosition(): LibraryScrollPosition {
-    val grid = rememberLazyGridState()
+    val threeColumns = rememberLazyGridState()
+    val twoColumns = rememberLazyGridState()
     val list = rememberLazyListState()
-    return remember(grid, list) { LibraryScrollPosition(grid, list) }
+    return remember(threeColumns, twoColumns, list) {
+        LibraryScrollPosition(threeColumns, twoColumns, list)
+    }
 }
 
-internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyListState) {
+internal class LibraryScrollPosition(
+    private val threeColumns: LazyGridState,
+    private val twoColumns: LazyGridState,
+    val list: LazyListState,
+) {
+    // Outgoing and incoming grids coexist during the shared cover transition.
+    fun gridFor(mode: Int): LazyGridState = if (mode == 1) twoColumns else threeColumns
+
     private data class Anchor(val id: Any, val index: Int)
 
     // A grid can only place the whole row. Remember the actual item across further view changes.
@@ -38,7 +48,8 @@ internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyList
 
     fun reset() {
         clearRestoredAnchor()
-        grid.requestScrollToItem(0)
+        threeColumns.requestScrollToItem(0)
+        twoColumns.requestScrollToItem(0)
         list.requestScrollToItem(0)
     }
 
@@ -53,7 +64,7 @@ internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyList
         restoredAnchor = anchor
         val index = anchor?.index ?: 0
         val offset = if (anchor != null) -headerHeight else 0
-        if (toMode == 2) list.requestScrollToItem(index, offset) else grid.requestScrollToItem(index, offset)
+        if (toMode == 2) list.requestScrollToItem(index, offset) else gridFor(toMode).requestScrollToItem(index, offset)
     }
 
     private fun visibleAnchor(mode: Int, headerHeight: Int): Anchor? {
@@ -63,6 +74,7 @@ internal class LibraryScrollPosition(val grid: LazyGridState, val list: LazyList
             val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset + it.size > headerHeight }
             return item?.let { Anchor(it.key, it.index) }
         }
+        val grid = gridFor(mode)
         if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) return null
         val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset.y + it.size.height > headerHeight }
         return item?.let { Anchor(it.key, it.index) }

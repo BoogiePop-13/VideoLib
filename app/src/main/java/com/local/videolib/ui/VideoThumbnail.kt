@@ -2,8 +2,10 @@ package com.local.videolib.ui
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -14,15 +16,20 @@ import com.local.videolib.data.VideoRepository
 @Composable
 internal fun rememberVideoThumbnail(repository: VideoRepository, item: VideoItem?, sizePx: Int): State<Bitmap?> {
     val owner = LocalLifecycleOwner.current
-    return produceState<Bitmap?>(null, repository, owner, item?.uriString, item?.dateModified, item?.sizeBytes, sizePx) {
-        if (item == null) { value = null; return@produceState }
+    val thumbnail = remember(repository, item?.uriString, item?.dateModified, item?.sizeBytes, sizePx) {
+        mutableStateOf(item?.let { repository.cachedThumbnail(it, sizePx) })
+    }
+    LaunchedEffect(owner, thumbnail) {
+        if (item == null) return@LaunchedEffect
         var loaded = false
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (!loaded) {
-                val bitmap = repository.thumbnail(item, sizePx)
-                value = bitmap
-                loaded = bitmap != null
+                repository.thumbnail(item, sizePx)?.let {
+                    thumbnail.value = it
+                    loaded = true
+                }
             }
         }
     }
+    return thumbnail
 }

@@ -59,6 +59,8 @@ class VideoRepository private constructor(private val context: Context) {
                 instance ?: VideoRepository(context.applicationContext).also { instance = it }
             }
 
+        private val thumbnailBuckets = intArrayOf(300, 500, 720)
+
         private fun memoryCacheKb(): Int {
             val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
             return (heapKb / 8).coerceIn(16 * 1024, 96 * 1024)
@@ -203,6 +205,17 @@ class VideoRepository private constructor(private val context: Context) {
         return items
     }
 
+    /** Reuse a displayed cover while a different size loads. Only consult the in-memory cache. */
+    internal fun cachedThumbnail(item: VideoItem, sizePx: Int): Bitmap? {
+        val requested = bucketOf(sizePx)
+        thumbCache.get(thumbnailKey(item, requested))?.let { return it }
+        for (index in thumbnailBuckets.indices.reversed()) {
+            val bucket = thumbnailBuckets[index]
+            if (bucket != requested) thumbCache.get(thumbnailKey(item, bucket))?.let { return it }
+        }
+        return null
+    }
+
     /**
      * 三级取图：内存 → 磁盘 → MediaStore 解码（失败再尝试 MediaMetadataRetriever 抽帧）。
      * 同一 key 的并发请求合并为一 次解码。
@@ -289,11 +302,8 @@ class VideoRepository private constructor(private val context: Context) {
      * 缩略图尺寸分档：请求尺寸归并到最近的档位，解码与磁盘缓存都按档位走。
      * 档位从 4 个收敛到 3 个，同一视频在不同视图下命中同一份缓存。
      */
-    private fun bucketOf(sizePx: Int): Int = when {
-        sizePx <= 300 -> 300
-        sizePx <= 500 -> 500
-        else -> 720
-    }
+    private fun bucketOf(sizePx: Int): Int =
+        thumbnailBuckets.firstOrNull { it >= sizePx } ?: thumbnailBuckets.last()
 
     /** 缩略图缓存统计：文件数 + 总字节，设置页展示用 */
     suspend fun thumbCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
