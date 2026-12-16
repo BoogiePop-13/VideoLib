@@ -14,8 +14,8 @@
 
         <ListPreference
             android:key="sort"
-            android:title="排序方式"
-            android:dialogTitle="排序方式"
+            android:title="@string/settings_sort_title"
+            android:dialogTitle="@string/settings_sort_title"
             android:entries="@array/settings_sort_entries"
             android:entryValues="@array/settings_sort_values"
             app:useSimpleSummaryProvider="true"

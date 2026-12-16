@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">视频库</string>
+    <string name="library_sort_action">排序</string>
+    <string name="settings_sort_title">排序方式</string>
 </resources>

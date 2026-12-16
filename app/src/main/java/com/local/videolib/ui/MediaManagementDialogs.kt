@@ -54,7 +54,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.local.videolib.data.*
 import com.local.videolib.R
 import com.local.videolib.ui.components.LibraryDropdownMenu
-import com.local.videolib.ui.components.PillMenuMorphState
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
 import com.local.videolib.ui.components.LibraryPillSelectionColor
 import com.local.videolib.ui.components.animateGrayColor
@@ -163,32 +162,41 @@ fun MediaManagementDialogs(
 }
 
 @Composable
-internal fun MediaManagementMenu(manager: MediaManagementViewModel, hazeState: HazeState, morphState: PillMenuMorphState, active: Boolean = true) {
+internal fun MediaManagementMenu(
+    manager: MediaManagementViewModel, hazeState: HazeState, anchorTopPx: Int, active: Boolean = true,
+) {
     val current = manager.dialog
-    var lastMenu by remember { mutableStateOf<ManagementDialog?>(null) }
     val isMenu = active && (current is ManagementDialog.VideoMenu || current is ManagementDialog.FolderMenu)
-    SideEffect { if (isMenu) lastMenu = current }
-    val menu = if (isMenu) current else lastMenu
     LibraryDropdownMenu(
         expanded = isMenu,
-        onDismissRequest = { manager.dialog = null }, hazeState = hazeState,
+        onDismissRequest = {
+            if (isMenu && manager.dialog === current) manager.dialog = null
+        },
+        hazeState = hazeState,
         aboveAnchor = true,
-        morphState = morphState,
+        anchorTopPx = anchorTopPx,
     ) {
+        // Keep the exiting rows stable, but never retain their video list after the popup leaves.
+        var lastMenu by remember { mutableStateOf(current) }
+        if (isMenu) SideEffect { lastMenu = current }
+        val menu = if (isMenu) current else lastMenu
+        fun choose(next: ManagementDialog) {
+            if (isMenu && manager.dialog === menu) manager.dialog = next
+        }
         when (val current = menu) {
             is ManagementDialog.VideoMenu -> {
                 if (current.videos.size == 1) LibraryDropdownMenuItem("重命名", pillStyle = true) {
-                    current.videos.singleOrNull()?.let { manager.dialog = ManagementDialog.RenameVideo(it) }
+                    choose(ManagementDialog.RenameVideo(current.videos.single()))
                 }
-                LibraryDropdownMenuItem("移动到", pillStyle = true) { manager.dialog = ManagementDialog.Transfer(current.videos, emptyList(), false) }
-                LibraryDropdownMenuItem("复制到", pillStyle = true) { manager.dialog = ManagementDialog.Transfer(current.videos, emptyList(), true) }
+                LibraryDropdownMenuItem("移动到", pillStyle = true) { choose(ManagementDialog.Transfer(current.videos, emptyList(), false)) }
+                LibraryDropdownMenuItem("复制到", pillStyle = true) { choose(ManagementDialog.Transfer(current.videos, emptyList(), true)) }
                 if (current.videos.size == 1) LibraryDropdownMenuItem("视频详情", pillStyle = true) {
-                    manager.dialog = ManagementDialog.VideoDetails(current.videos.single())
+                    choose(ManagementDialog.VideoDetails(current.videos.single()))
                 }
             }
             is ManagementDialog.FolderMenu -> {
-                LibraryDropdownMenuItem("移动到", pillStyle = true) { manager.dialog = ManagementDialog.Transfer(current.videos, current.folders, false) }
-                LibraryDropdownMenuItem("复制到", pillStyle = true) { manager.dialog = ManagementDialog.Transfer(current.videos, current.folders, true) }
+                LibraryDropdownMenuItem("移动到", pillStyle = true) { choose(ManagementDialog.Transfer(current.videos, current.folders, false)) }
+                LibraryDropdownMenuItem("复制到", pillStyle = true) { choose(ManagementDialog.Transfer(current.videos, current.folders, true)) }
             }
             else -> Unit
         }

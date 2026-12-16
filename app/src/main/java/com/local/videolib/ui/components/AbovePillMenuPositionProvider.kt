@@ -11,6 +11,9 @@ internal class AbovePillMenuPositionProvider(
     private val gap: Int,
     private val margin: Int,
 ) : PopupPositionProvider {
+    fun availableHeight(anchorTop: Int, safeTop: Int): Int =
+        (anchorTop - gap - maxOf(safeTop, margin)).coerceAtLeast(0)
+
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,

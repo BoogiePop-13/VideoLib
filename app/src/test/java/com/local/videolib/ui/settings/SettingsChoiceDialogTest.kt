@@ -19,6 +19,32 @@ import org.robolectric.annotation.Config
 class SettingsChoiceDialogTest {
     @get:Rule val compose = createAndroidComposeRule<SettingsActivity>()
 
+    @Test fun sortUsesTheBottomChoiceDialogAndPersistsTheChosenValue() {
+        val (preference, expected) = compose.runOnIdle {
+            val manager = compose.activity.supportFragmentManager
+            val settings = manager.findFragmentById(R.id.settings_container) as OneUiSettingsFragment
+            val sort = requireNotNull(settings.findPreference<ListPreference>("sort"))
+            settings.onDisplayPreferenceDialog(sort)
+            manager.executePendingTransactions()
+            val fragment = manager.fragments.filterIsInstance<DialogFragment>().single()
+            val dialog = fragment.requireDialog() as AlertDialog
+            val list = requireNotNull(dialog.listView)
+            assertEquals(sort.entries.map { it.toString() }, (0 until list.count).map { list.adapter.getItem(it).toString() })
+            assertEquals(sort.findIndexOfValue(sort.value), list.checkedItemPosition)
+            assertEquals(android.view.Gravity.BOTTOM, dialog.window!!.attributes.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK)
+            assertEquals(compose.activity.getString(android.R.string.cancel),
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
+            val target = (list.checkedItemPosition + 1) % list.count
+            list.performItemClick(list.adapter.getView(target, null, list), target, list.adapter.getItemId(target))
+            sort to sort.entryValues[target].toString()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(expected, preference.value)
+            assertEquals(expected, com.local.videolib.data.PrefsStore(compose.activity).sortName)
+        }
+    }
+
     @Test fun viewModeUsesTheNativeListDialogAndStillSavesAnOption() {
         val (preference, expected) = compose.runOnIdle {
             val manager = compose.activity.supportFragmentManager

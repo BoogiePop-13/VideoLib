@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,11 +26,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.local.videolib.R
 import com.local.videolib.data.LibrarySelection
-import com.local.videolib.data.SortOption
+import com.local.videolib.ui.settings.createSortChoiceDialog
 import com.local.videolib.ui.components.ContinuousRoundedShape
 import com.local.videolib.ui.components.GrayIconButton as IconButton
 import com.local.videolib.ui.components.LibraryDropdownMenu
@@ -53,6 +55,8 @@ private val TopPillIconButton = 36.dp
 private val TopPillWidth = TopPillIconButton * 3 + 8.dp
 private val LibraryMoreMenuPadding = 22.dp
 
+private enum class ToolbarPopup { More, Sort }
+
 @Composable
 internal fun LibraryToolbar(
     controller: LibraryViewModel,
@@ -66,7 +70,20 @@ internal fun LibraryToolbar(
     hazeState: HazeState,
     headerOverlap: () -> Float,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var popup by remember { mutableStateOf<ToolbarPopup?>(null) }
+    val menuOpen = popup == ToolbarPopup.More
+    if (popup == ToolbarPopup.Sort) {
+        val context = LocalContext.current
+        DisposableEffect(context, controller) {
+            val dialog = createSortChoiceDialog(context, controller.sort, controller::updateSort)
+            dialog.setOnDismissListener { popup = null }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.dismiss()
+            }
+        }
+    }
     val menuMorph = rememberPillMenuMorphState()
     val height = dimensionResource(R.dimen.settings_back_diameter)
 
@@ -138,7 +155,7 @@ internal fun LibraryToolbar(
                     )
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(TopPillIconButton)) {
+                    IconButton(onClick = { popup = ToolbarPopup.More }, modifier = Modifier.size(TopPillIconButton)) {
                         Icon(
                             painter = painterResource(moreIcon),
                             contentDescription = "更多",
@@ -148,22 +165,18 @@ internal fun LibraryToolbar(
                     }
                     LibraryDropdownMenu(
                         expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
+                        onDismissRequest = { if (popup == ToolbarPopup.More) popup = null },
                         hazeState = hazeState,
                         morphState = menuMorph,
                     ) {
-                        SortOption.entries.forEach { option ->
-                            LibraryDropdownMenuItem(
-                                pillStyle = true,
-                                text = option.label,
-                                selected = option == controller.sort,
-                                horizontalPadding = LibraryMoreMenuPadding,
-                                onClick = {
-                                    controller.updateSort(option)
-                                    menuOpen = false
-                                },
-                            )
-                        }
+                        LibraryDropdownMenuItem(
+                            text = stringResource(R.string.library_sort_action),
+                            pillStyle = true,
+                            horizontalPadding = LibraryMoreMenuPadding,
+                            // Start the native dialog and the reverse morph in the same frame.
+                            waitForMenuClose = false,
+                            onClick = { popup = ToolbarPopup.Sort },
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -191,20 +204,20 @@ internal fun LibraryToolbar(
                             horizontalPadding = LibraryMoreMenuPadding,
                             onClick = {
                                 controller.toggleShowHidden()
-                                menuOpen = false
+                                popup = null
                             },
                         )
                         LibraryDropdownMenuItem(
                             pillStyle = true,
                             text = "新建文件夹",
                             horizontalPadding = LibraryMoreMenuPadding,
-                            onClick = { menuOpen = false; onCreateFolder() },
+                            onClick = { popup = null; onCreateFolder() },
                         )
                         LibraryDropdownMenuItem(
                             pillStyle = true,
                             text = "回收站",
                             horizontalPadding = LibraryMoreMenuPadding,
-                            onClick = { menuOpen = false; onOpenTrash() },
+                            onClick = { popup = null; onOpenTrash() },
                         )
                         LibraryDropdownMenuItem(
                             pillStyle = true,
@@ -212,7 +225,7 @@ internal fun LibraryToolbar(
                             horizontalPadding = LibraryMoreMenuPadding,
                             onClick = {
                                 onSettings()
-                                menuOpen = false
+                                popup = null
                             },
                         )
                     }

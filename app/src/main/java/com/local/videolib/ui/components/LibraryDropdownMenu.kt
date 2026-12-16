@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +59,7 @@ internal fun LibraryDropdownMenu(
     border: BorderStroke? = null,
     shadowElevation: Dp = 10.dp,
     aboveAnchor: Boolean = false,
+    anchorTopPx: Int? = null,
     morphState: PillMenuMorphState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -81,6 +85,10 @@ internal fun LibraryDropdownMenu(
             val positionProvider = remember(density) {
                 with(density) { AbovePillMenuPositionProvider(12.dp.roundToPx(), 8.dp.roundToPx()) }
             }
+            val safeTop = WindowInsets.safeDrawing.getTop(density)
+            val limit = anchorTopPx?.let { top ->
+                with(density) { positionProvider.availableHeight(top, safeTop).toDp() }
+            } ?: Dp.Unspecified
             @Suppress("DEPRECATION")
             val transition = updateTransition(expandedState, label = "EditMenu")
             val scale by transition.animateFloat(transitionSpec = { tween(180) }, label = "scale") { if (it) 1f else 0.8f }
@@ -89,10 +97,10 @@ internal fun LibraryDropdownMenu(
             Popup(
                 popupPositionProvider = positionProvider,
                 onDismissRequest = onDismissRequest,
-                properties = PopupProperties(focusable = true),
+                properties = PopupProperties(focusable = expanded),
             ) {
                 Surface(
-                    modifier = Modifier.graphicsLayer {
+                    modifier = Modifier.heightIn(max = limit).graphicsLayer {
                         scaleX = scale
                         scaleY = scale
                         this.alpha = alpha
@@ -134,6 +142,7 @@ internal fun LibraryDropdownMenuItem(
     enabled: Boolean = true,
     contentColor: Color = Color.Unspecified,
     horizontalPadding: Dp = 18.dp,
+    waitForMenuClose: Boolean = true,
     onClick: () -> Unit,
 ) {
     val actionDispatcher = LocalPillMenuAction.current
@@ -176,6 +185,6 @@ internal fun LibraryDropdownMenuItem(
                 color = textColor,
             )
         },
-        onClick = { if (actionDispatcher != null) actionDispatcher(onClick) else onClick() },
+        onClick = { if (actionDispatcher != null && waitForMenuClose) actionDispatcher(onClick) else onClick() },
     )
 }

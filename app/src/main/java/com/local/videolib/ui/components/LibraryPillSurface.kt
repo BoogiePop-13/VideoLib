@@ -42,7 +42,6 @@ internal fun LibraryPillSurface(
     opacity: Float = 1f,
     morphState: PillMenuMorphState? = null,
     morphExpanded: Boolean = false,
-    captureMorphContent: Boolean = true,
     backgroundColor: Color = LibraryPillBackgroundColor,
     blurOpacity: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
@@ -85,7 +84,7 @@ internal fun LibraryPillSurface(
                     .background(backgroundColor.copy(alpha = backgroundColor.alpha * opacity)),
             )
             CompositionLocalProvider(LocalIndication provides GrayIndication(Color.Black)) {
-                if (morphState != null && captureMorphContent) {
+                if (morphState != null) {
                     Box(Modifier.matchParentSize().capturePillMenuContent(morphState), content = content)
                 } else content()
             }

@@ -59,6 +59,7 @@ import androidx.preference.Preference
 import androidx.appcompat.util.SeslRoundedCorner.ROUNDED_CORNER_ALL
 import androidx.appcompat.util.SeslRoundedCorner.ROUNDED_CORNER_NONE
 import com.local.videolib.R
+import com.local.videolib.data.SortOption
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.useOneUiDialogGlass
 import dev.chrisbanes.haze.HazeState
@@ -185,10 +186,15 @@ private class SettingsPreferenceHost(content: View, private val settingsContaine
 }
 
 class OneUiListPreferenceDialogFragment : ListPreferenceDialogFragmentCompat() {
-    override fun onCreateDialog(savedInstanceState: Bundle?): AlertDialog =
-        (super.onCreateDialog(savedInstanceState) as AlertDialog).apply {
-            useOneUiDialogGlass()
+    override fun onCreateDialog(savedInstanceState: Bundle?): AlertDialog {
+        if (arguments?.getString(ARG_KEY) == "sort") {
+            val sort = preference as ListPreference
+            return createSortChoiceDialog(requireContext(), SortOption.valueOf(sort.value)) { option ->
+                if (sort.callChangeListener(option.name)) sort.value = option.name
+            }
         }
+        return (super.onCreateDialog(savedInstanceState) as AlertDialog).apply { useOneUiDialogGlass() }
+    }
 
     companion object {
         internal fun forPreference(key: String) = OneUiListPreferenceDialogFragment().apply {

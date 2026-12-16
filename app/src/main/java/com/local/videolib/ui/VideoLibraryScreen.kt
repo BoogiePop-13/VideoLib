@@ -100,8 +100,6 @@ import com.local.videolib.ui.components.OneUiCollapsingPage
 import com.local.videolib.ui.components.OneUiEmptyContent
 import com.local.videolib.ui.components.OneUiLoadingIndicator
 import com.local.videolib.ui.components.animateGrayColor
-import com.local.videolib.ui.components.capturePillMenuContent
-import com.local.videolib.ui.components.rememberPillMenuMorphState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -120,8 +118,6 @@ fun VideoLibraryScreen() {
     val controller: LibraryViewModel = viewModel()
     val manager: MediaManagementViewModel = viewModel()
     val hazeState = rememberHazeState()
-    val editMenuMorph = rememberPillMenuMorphState()
-    val managementMenuOpen = manager.dialog is ManagementDialog.VideoMenu || manager.dialog is ManagementDialog.FolderMenu
     val renaming = manager.dialog is ManagementDialog.RenameVideo || manager.dialog is ManagementDialog.RenameFolder
 
     // 三态权限：完全访问 / 仅选中项（Android 14+）/ 无权限
@@ -529,7 +525,6 @@ fun VideoLibraryScreen() {
                                 shape = ContinuousRoundedShape(pillHeight / 2),
                                 modifier = Modifier.align(Alignment.Center).width(pillWidth).height(pillHeight),
                                 opacity = pillOpacity,
-                                morphState = editMenuMorph, morphExpanded = managementMenuOpen, captureMorphContent = false,
                             ) { }
                             AnimatedContent(
                                 targetState = pillMode,
@@ -540,9 +535,7 @@ fun VideoLibraryScreen() {
                                 },
                                 label = "bottomPill",
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxWidth().height(84.dp).graphicsLayer {
-                                    alpha = if (editMenuMorph.overlayReady && (managementMenuOpen || editMenuMorph.popupVisible)) 0f else 1f
-                                },
+                                modifier = Modifier.fillMaxWidth().height(84.dp),
                             ) { mode ->
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     when (mode) {
@@ -585,13 +578,12 @@ fun VideoLibraryScreen() {
                                                     manager.dialog = ManagementDialog.FolderMenu(selectedFolders, controller.videos.filter { it.bucketId in scopedFolderSelection })
                                                 })
                                             }
-                                            EditPillContent(actions = entries,
-                                                modifier = if (mode == pillMode) Modifier.capturePillMenuContent(editMenuMorph) else Modifier,
-                                            ) { MediaManagementMenu(manager, hazeState, editMenuMorph, active = mode == pillMode) }
+                                            EditPillContent(actions = entries) { top ->
+                                                MediaManagementMenu(manager, hazeState, top, active = mode == pillMode)
+                                            }
                                         }
 
                                         "selection" -> EditPillContent(
-                                            modifier = if (mode == pillMode) Modifier.capturePillMenuContent(editMenuMorph) else Modifier,
                                             actions = listOf(
                                                 EditPillAction("分享", R.drawable.ic_lucide_share, enabled = selection.isNotEmpty()) {
                                                     shareVideos(context, controller.selectedVideos())
@@ -606,7 +598,9 @@ fun VideoLibraryScreen() {
                                                     manager.dialog = ManagementDialog.VideoMenu(controller.selectedVideos())
                                                 },
                                             ),
-                                        ) { MediaManagementMenu(manager, hazeState, editMenuMorph, active = mode == pillMode) }
+                                        ) { top ->
+                                            MediaManagementMenu(manager, hazeState, top, active = mode == pillMode)
+                                        }
 
                                         else -> {
                                             if (folder == null) {

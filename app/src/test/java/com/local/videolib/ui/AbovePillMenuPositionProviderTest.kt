@@ -10,6 +10,13 @@ import org.junit.Test
 class AbovePillMenuPositionProviderTest {
     private val provider = AbovePillMenuPositionProvider(gap = 45, margin = 30)
 
+    @Test fun heightLimitKeepsShortMenusClearOfTheStatusBarAndTheWholePill() {
+        val compact = AbovePillMenuPositionProvider(gap = 12, margin = 8)
+        assertEquals(126, compact.availableHeight(anchorTop = 162, safeTop = 24))
+        assertEquals(142, compact.availableHeight(anchorTop = 162, safeTop = 0))
+        assertEquals(0, compact.availableHeight(anchorTop = 30, safeTop = 24))
+    }
+
     @Test fun `phone menu leaves 12dp above the entire pill`() {
         val anchor = IntRect(83, 2728, 1358, 2998)
         val popup = IntSize(420, 555)

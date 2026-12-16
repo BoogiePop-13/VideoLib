@@ -8,10 +8,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import kotlin.math.roundToInt
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -35,9 +41,13 @@ internal data class EditPillAction(
 internal fun EditPillContent(
     actions: List<EditPillAction>,
     modifier: Modifier = Modifier,
-    menuContent: @Composable () -> Unit = {},
+    menuContent: (@Composable (anchorTopPx: Int) -> Unit)? = null,
 ) {
-    Box(modifier.width(EditPillWidth).height(EditPillHeight)) {
+    var anchorTop by remember { mutableIntStateOf(0) }
+    val bounds = if (menuContent == null) Modifier else Modifier.onGloballyPositioned {
+        anchorTop = it.positionInWindow().y.roundToInt()
+    }
+    Box(modifier.width(EditPillWidth).height(EditPillHeight).then(bounds)) {
         Row(
             modifier = Modifier.fillMaxSize().padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -61,6 +71,6 @@ internal fun EditPillContent(
             }
         }
         // The popup anchors to the complete pill, including its outer padding.
-        menuContent()
+        menuContent?.invoke(anchorTop)
     }
 }
