@@ -177,25 +177,18 @@ internal fun LibraryToolbar(
                             waitForMenuClose = false,
                             onClick = { popup = ToolbarPopup.Sort },
                         )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = LibraryMoreMenuPadding, vertical = 6.dp),
+                        Canvas(
+                            Modifier.fillMaxWidth().padding(horizontal = LibraryMoreMenuPadding).height(13.dp),
                         ) {
-                            Canvas(modifier = Modifier.fillMaxWidth().height(1.dp)) {
-                                val dash = 4.dp.toPx()
-                                val gap = 4.dp.toPx()
-                                val color = Color.Black.copy(alpha = 0.16f)
-                                var x = 0f
-                                while (x < size.width) {
-                                    drawLine(
-                                        color = color,
-                                        start = Offset(x, 0f),
-                                        end = Offset((x + dash).coerceAtMost(size.width), 0f),
-                                        strokeWidth = 1.dp.toPx(),
-                                    )
-                                    x += dash + gap
-                                }
+                            val radius = 0.75.dp.toPx()
+                            if (size.width < 2 * radius) return@Canvas
+                            // Center whole dots and keep the same pixel spacing at every density.
+                            val pitch = 4.dp.roundToPx().coerceAtLeast(1)
+                            val intervals = ((size.width - 2 * radius) / pitch).toInt()
+                            val start = (size.width - intervals * pitch) / 2f
+                            val color = Color.Black.copy(alpha = 0.16f)
+                            for (i in 0..intervals) {
+                                drawCircle(color, radius, Offset(start + i * pitch, center.y))
                             }
                         }
                         LibraryDropdownMenuItem(
