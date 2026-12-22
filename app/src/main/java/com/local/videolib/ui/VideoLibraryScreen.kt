@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -285,6 +286,13 @@ fun VideoLibraryScreen() {
     val pageGrid = pageScroll.gridFor(viewMode)
     val hasContent = if (folder != null || tab == 0) controller.visibleVideos.isNotEmpty()
         else controller.filteredFolders.isNotEmpty()
+    val scrollState = when {
+        !hasContent || controller.loading || access == ACCESS_NONE -> null
+        viewMode == 2 -> pageScroll.list
+        else -> pageGrid
+    }
+    val browsingHome = folder == null && !selecting && !folderSelecting && !searchActive && manager.dialog == null
+    val homeFade = rememberHomePillFade(if (browsingHome) scrollState else null)
     OneUiCollapsingPage(
         title = selectionTitle ?: pageTitle,
         subtitle = if (selectionTitle == null) pageSubtitle else "",
@@ -299,27 +307,33 @@ fun VideoLibraryScreen() {
         hazeState = hazeState,
         modifier = Modifier.background(pageCanvas),
         edgeColor = pageCanvas,
-        scrollState = if (!hasContent || controller.loading || access == ACCESS_NONE) null
-            else if (viewMode == 2) pageScroll.list else pageGrid,
-        onScrollbarDrag = pageScroll::clearRestoredAnchor,
+        scrollState = scrollState,
+        onScrollbarDrag = { delta ->
+            pageScroll.clearRestoredAnchor()
+            homeFade?.recordMotion(delta)
+        },
         allowActionShadowOverflow = true,
         actions = { headerOverlap ->
-            if (access != ACCESS_NONE && !controller.loading) LibraryToolbar(
-                controller = controller,
-                onCreateFolder = { manager.dialog = ManagementDialog.CreateFolder },
-                onOpenTrash = { TrashActivity.start(context) },
-                viewMode = viewMode,
-                onCycleView = {
-                    val previousMode = controller.viewMode
-                    controller.cycleViewMode()
-                    synchronizeViewPositions(previousMode)
-                },
-                searchActive = searchActive,
-                onSearchToggle = search::toggle,
-                onSettings = { context.startActivity(Intent(context, com.local.videolib.ui.settings.SettingsActivity::class.java)) },
-                hazeState = hazeState,
-                headerOverlap = headerOverlap,
-            )
+            if (access != ACCESS_NONE && !controller.loading) {
+                Box(Modifier.homePillFade(homeFade)) {
+                    LibraryToolbar(
+                        controller = controller,
+                        onCreateFolder = { manager.dialog = ManagementDialog.CreateFolder },
+                        onOpenTrash = { TrashActivity.start(context) },
+                        viewMode = viewMode,
+                        onCycleView = {
+                            val previousMode = controller.viewMode
+                            controller.cycleViewMode()
+                            synchronizeViewPositions(previousMode)
+                        },
+                        searchActive = searchActive,
+                        onSearchToggle = search::toggle,
+                        onSettings = { context.startActivity(Intent(context, com.local.videolib.ui.settings.SettingsActivity::class.java)) },
+                        hazeState = hazeState,
+                        headerOverlap = headerOverlap,
+                    )
+                }
+            }
         },
     ) { headerPadding ->
         SideEffect { headerHeight = headerPadding }
@@ -384,6 +398,9 @@ fun VideoLibraryScreen() {
                             userScrollEnabled = folder == null && !selecting && !folderSelecting,
                             beyondViewportPageCount = 1,
                         ) { currentTab ->
+                        val paneModifier = if (currentTab == tab && homeFade != null) {
+                            contentModifier.nestedScroll(homeFade)
+                        } else contentModifier
                         if (currentTab == 0) {
                             VideosPane(
                                 items = if (folder == null) controller.visibleVideos else controller.allVisibleVideos,
@@ -396,7 +413,7 @@ fun VideoLibraryScreen() {
                                 active = pageScroll === videoScroll,
                                 header = contentHeader,
                                 manageAccess = manageAccess,
-                                modifier = contentModifier,
+                                modifier = paneModifier,
                                 onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
                                 onLongPress = controller::toggle,
                             )
@@ -420,7 +437,7 @@ fun VideoLibraryScreen() {
                                     scroll = folderScroll,
                                     active = pageScroll === folderScroll,
                                     header = contentHeader,
-                                    modifier = contentModifier,
+                                    modifier = paneModifier,
                                     onOpen = { f -> if (folderSelecting) edit.toggleFolder(f.id) else controller.openFolder(f) },
                                     onLongPress = { edit.startFolder(it.id) },
                                 )
@@ -474,7 +491,8 @@ fun VideoLibraryScreen() {
                                 .fillMaxWidth()
                                 .then(if (showSearch || renaming) Modifier.imePadding() else Modifier)
                                 .navigationBarsPadding()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                                .homePillFade(homeFade),
                         ) {
                             val pillMode = when {
                                 renaming -> "rename"

@@ -69,7 +69,7 @@ internal fun OneUiCollapsingPage(
     modifier: Modifier = Modifier,
     edgeColor: Color = MaterialTheme.colorScheme.surface,
     scrollState: ScrollableState? = null,
-    onScrollbarDrag: () -> Unit = {},
+    onScrollbarDrag: (Float) -> Unit = {},
     allowActionShadowOverflow: Boolean = false,
     actions: @Composable (headerOverlap: () -> Float) -> Unit,
     content: @Composable (headerHeight: IntState) -> Unit,

@@ -108,7 +108,8 @@ class OneUiPageScrollbarComposeTest {
 
     @Test fun draggingTheListThumbReachesBothEnds() {
         val state = LazyListState()
-        render(state) {
+        val motion = mutableListOf<Float>()
+        render(state, onDrag = { motion += it }) {
             LazyColumn(Modifier.fillMaxSize(), state = state) {
                 items(100) { Box(Modifier.fillMaxWidth().height(56.dp)) }
             }
@@ -123,6 +124,8 @@ class OneUiPageScrollbarComposeTest {
         compose.runOnIdle {
             assertFalse("Dragging the thumb to the end should leave no content below", state.canScrollForward)
             assertEquals(99, state.layoutInfo.visibleItemsInfo.last().index)
+            assertTrue("Report forward travel to the home controls", motion.sum() > 0f)
+            motion.clear()
         }
 
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
@@ -135,12 +138,14 @@ class OneUiPageScrollbarComposeTest {
             assertFalse("Dragging the thumb back should leave no content above", state.canScrollBackward)
             assertEquals(0, state.firstVisibleItemIndex)
             assertEquals(0, state.firstVisibleItemScrollOffset)
+            assertTrue("Report backward travel to the home controls", motion.sum() < 0f)
         }
     }
 
     @Test fun draggingTheGridThumbMovesToTheMiddleOfTheGrid() {
         val state = LazyGridState()
-        render(state) {
+        var travel = 0f
+        render(state, onDrag = { travel += it }) {
             LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = state) {
                 items(180) { Box(Modifier.fillMaxWidth().height(72.dp)) }
             }
@@ -155,6 +160,7 @@ class OneUiPageScrollbarComposeTest {
         compose.runOnIdle {
             assertTrue("Dragging the thumb should move away from the first visible screen", state.firstVisibleItemIndex > 24)
             assertTrue("Dragging halfway should leave content below", state.canScrollForward)
+            assertTrue("Report the consumed distance in pixels", travel > state.layoutInfo.viewportSize.height)
         }
     }
 
@@ -198,6 +204,7 @@ class OneUiPageScrollbarComposeTest {
     private fun render(
         state: ScrollableState,
         onClick: () -> Unit = {},
+        onDrag: (Float) -> Unit = {},
         content: @Composable () -> Unit,
     ) {
         compose.setContent {
@@ -209,7 +216,7 @@ class OneUiPageScrollbarComposeTest {
                 SideEffect { trackBottomPadding = bottomInset + bottomPadding }
                 Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("scrollbar-viewport").clickable(onClick = onClick)) {
                     content()
-                    OneUiPageScrollbar(state, header)
+                    OneUiPageScrollbar(state, header, onDrag = onDrag)
                 }
             }
         }

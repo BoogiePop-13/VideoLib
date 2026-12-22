@@ -89,7 +89,7 @@ internal fun OneUiPageScrollbar(
     state: ScrollableState?,
     headerHeight: IntState,
     modifier: Modifier = Modifier,
-    onDrag: () -> Unit = {},
+    onDrag: (Float) -> Unit = {},
 ) {
     if (state == null) return
     val context = LocalContext.current
@@ -102,10 +102,11 @@ internal fun OneUiPageScrollbar(
             }
     } ?: return
 
+    val onMovement by rememberUpdatedState(onDrag)
     val requests = remember(state) { Channel<Float?>(Channel.CONFLATED) }
     LaunchedEffect(state) {
         requests.receiveAsFlow().collectLatest { fraction ->
-            if (fraction == null) state.stopScroll(MutatePriority.UserInput) else state.seekScrollbar(fraction)
+            if (fraction == null) state.stopScroll(MutatePriority.UserInput) else state.seekScrollbar(fraction, onMovement)
         }
     }
 
@@ -157,7 +158,6 @@ internal fun OneUiPageScrollbar(
     }
     val travel = if (thumb != null) trackHeight - thumb.length else 0f
     val currentTravel by rememberUpdatedState(travel)
-    val onMovement by rememberUpdatedState(onDrag)
 
     Box(modifier.fillMaxSize().onSizeChanged { height = it.height }) {
         if (thumb != null && (visible || opacity.value > 0.01f)) {
@@ -177,7 +177,6 @@ internal fun OneUiPageScrollbar(
                             down.consume()
                             val initialOffset = state.scrollbarOffset(initialTravel)
                             var distance = 0f
-                            var moved = false
                             dragFraction = scrollbarDragFraction(initialOffset, initialTravel, 0f)
                             requests.trySend(null)
                             try {
@@ -186,10 +185,6 @@ internal fun OneUiPageScrollbar(
                                     if (change.isConsumed) break
                                     val delta = change.positionChange().y
                                     if (delta != 0f) {
-                                        if (!moved) {
-                                            moved = true
-                                            onMovement()
-                                        }
                                         distance += delta
                                         val fraction = scrollbarDragFraction(initialOffset, initialTravel, distance)
                                         dragFraction = fraction
@@ -221,12 +216,14 @@ private fun ScrollableState.scrollbarOffset(travel: Float): Float {
     return travel * scrollbarDragFraction(offset.toFloat(), (indicator.contentSize - indicator.viewportSize).toFloat(), 0f)
 }
 
-private suspend fun ScrollableState.seekScrollbar(fraction: Float) {
+private suspend fun ScrollableState.seekScrollbar(fraction: Float, onMovement: (Float) -> Unit) {
     val indicator = scrollIndicatorState ?: return
     val range = indicator.contentSize - indicator.viewportSize
     if (indicator.contentSize == Int.MAX_VALUE || indicator.viewportSize == Int.MAX_VALUE ||
         indicator.scrollOffset == Int.MAX_VALUE || range <= 0) return
+    val distance = range * fraction - indicator.scrollOffset
     if (fraction == 0f || fraction == 1f) {
+        onMovement(distance)
         when (this) {
             is LazyListState -> requestScrollToItem(
                 if (fraction == 0f) 0 else (layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
@@ -238,7 +235,7 @@ private suspend fun ScrollableState.seekScrollbar(fraction: Float) {
         return
     }
     scroll(MutatePriority.UserInput) {
-        scrollBy(range * fraction - indicator.scrollOffset)
+        onMovement(scrollBy(distance))
     }
 }
 
