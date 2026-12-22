@@ -88,7 +88,7 @@ class HomePillIntegrationTest {
         tabs.assertIsNotDisplayed()
         // Touch again without crossing touch slop. Controls should return while held.
         media.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(400)
+        compose.mainClock.advanceTimeBy(544)
         assertEquals(top, search.assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot())
         assertEquals(bottom, tabs.assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot())
         media.performTouchInput { cancel() }
@@ -116,7 +116,7 @@ class HomePillIntegrationTest {
             repeat(6) { moveBy(Offset(0f, -48.dp.toPx()), delayMillis = 16) }
             up()
         }
-        compose.mainClock.advanceTimeBy(448)
+        compose.mainClock.advanceTimeBy(608)
         compose.waitForIdle()
     }
 

@@ -103,7 +103,7 @@ class HomePillFadeTest {
         compose.waitForIdle()
         val before = compositions
         release()
-        drive(-18f, 8)
+        drive(-18f, 14)
         val middle = shade()
         assertTrue("Expected a partial fade, observed $middle", middle in 0.05f..0.95f)
         assertEquals(tools, compose.onNodeWithTag("tools").getUnclippedBoundsInRoot())
@@ -132,11 +132,11 @@ class HomePillFadeTest {
             drive(14f * direction, 9, NestedScrollSource.UserInput)
             assertEquals(1f, alpha(), 0f)
             release(1800f * direction)
-            drive(25f * direction, 32)
+            drive(25f * direction, 38)
             assertEquals(0f, alpha(), 0.01f)
-            drive(3f * direction, 9)
+            drive(3f * direction, 14)
             assertTrue("Restore while still coasting", alpha() in 0.05f..0.95f)
-            drive(1f * direction, 20)
+            drive(1f * direction, 24)
             assertEquals(1f, alpha(), 0.01f)
         }
     }
@@ -175,7 +175,7 @@ class HomePillFadeTest {
 
     @Test fun hittingTheEdgeStopsTheFadeBeforeTheNextSpeedSample() {
         release()
-        drive(-20f, 32)
+        drive(-20f, 38)
         assertEquals(0f, alpha(), 0.01f)
         compose.runOnUiThread {
             val result = runBlocking {
@@ -184,16 +184,41 @@ class HomePillFadeTest {
             assertEquals(Velocity.Zero, result)
         }
         // No release means subsequent programmatic movement cannot re-arm the effect.
-        drive(-18f, 24)
+        drive(-18f, 34)
         assertEquals(1f, alpha(), 0.01f)
+    }
+
+    @Test fun fullFadesUseFiveHundredMillisecondsInBothDirections() {
+        assertEquals(500, HomePillFadeSpec.durationMillis)
+        // The simulated 16 ms display presents the 500 ms endpoint on its next frame.
+        release()
+        // Four 16 ms frames cover velocity sampling and the animation's first frame.
+        drive(-24f, 4)
+        assertEquals(1f, alpha(), 0f)
+        drive(-24f, 15)
+        val after240ms = alpha()
+        assertEquals(0.53f, after240ms, 0.03f)
+        drive(-24f, 16)
+        assertTrue("Fade-out should still be running at 496 ms", alpha() > 0f)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals("Fade-out should be complete on the first frame after 500 ms", 0f, alpha(), 0f)
+
+        compose.runOnUiThread { requireNotNull(fade).interrupt() }
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(240)
+        assertEquals("Both fades use the same easing", 1f - after240ms, alpha(), 0.001f)
+        compose.mainClock.advanceTimeBy(256)
+        assertTrue("Fade-in should still be running at 496 ms", alpha() < 1f)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals("Fade-in should be complete on the first frame after 500 ms", 1f, alpha(), 0f)
     }
 
     @Test fun fadeOutIsGradualAndStopsOnNewUserInput() {
         release()
-        drive(-24f, 11)
+        drive(-24f, 19)
         val midway = alpha()
-        assertTrue("Keep a visible mid-fade after 176 ms, got $midway", midway in 0.40f..0.80f)
-        drive(20f, 24, NestedScrollSource.UserInput)
+        assertTrue("Keep a visible mid-fade after 304 ms, got $midway", midway in 0.40f..0.80f)
+        drive(20f, 34, NestedScrollSource.UserInput)
         assertEquals(1f, alpha(), 0.001f)
         drive(-16f, 28)
         assertEquals("No new release after interruption", 1f, alpha(), 0.001f)
@@ -201,14 +226,14 @@ class HomePillFadeTest {
 
     @Test fun switchingPagesOrDisablingTheEffectDoesNotCarryAHiddenPillOver() {
         release()
-        drive(-18f, 32)
+        drive(-18f, 38)
         assertEquals(0f, alpha(), 0.01f)
         compose.runOnIdle { pane = grid }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(48)
         assertEquals(1f, alpha(), 0f)
         release()
-        drive(-18f, 32)
+        drive(-18f, 38)
         assertEquals(0f, alpha(), 0.01f)
         compose.runOnIdle { pane = null }
         compose.waitForIdle()
@@ -258,20 +283,20 @@ class HomePillFadeTest {
         } while (frame < 150 && (frame < 12 || list.isScrollInProgress))
         assertTrue("Fling must keep both pills hidden", hiddenWhileMoving)
         assertTrue("Opacity must start rising before the last frame of the fling", restoringWhileMoving)
-        compose.mainClock.advanceTimeBy(450)
+        compose.mainClock.advanceTimeBy(550)
         assertEquals(1f, alpha(), 0f)
     }
 
     @Test fun aSecondSwipeReversesThePartialFadeWithoutJumping() {
         release()
-        drive(-12f, 32)
-        compose.mainClock.advanceTimeBy(124)
+        drive(-12f, 38)
+        compose.mainClock.advanceTimeBy(232)
         val partial = alpha()
         assertTrue(partial in 0.01f..0.99f)
         release(1800f)
         drive(18f, 1)
         assertTrue(abs(alpha() - partial) < 0.25f)
-        drive(18f, 32)
+        drive(18f, 38)
         assertEquals(0f, alpha(), 0.01f)
     }
 

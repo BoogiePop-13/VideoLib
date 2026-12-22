@@ -48,7 +48,7 @@ private const val FlingShowDpPerSecond = 340f
 internal class HomePillFade(private val scope: CoroutineScope, private val density: Float) : NestedScrollConnection {
     private val opacity = Animatable(1f)
     val alpha get() = opacity.value.coerceIn(0f, 1f)
-    val placed by derivedStateOf { alpha > 0.001f }
+    val placed by derivedStateOf { alpha > 0f }
 
     private var sampling: Job? = null
     private var distanceDp = 0f
@@ -101,7 +101,7 @@ internal class HomePillFade(private val scope: CoroutineScope, private val densi
         scope.launch {
             opacity.animateTo(
                 targetValue = if (value) 0f else 1f,
-                animationSpec = if (value) HomePillFadeOut else librarySpring(),
+                animationSpec = HomePillFadeSpec,
                 initialVelocity = 0f,
             )
         }
