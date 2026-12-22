@@ -32,7 +32,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.runBlocking
 import com.local.videolib.ui.components.OneUiHeaderTestActivity
 import org.junit.Assert.*
 import org.junit.Before
@@ -66,7 +68,8 @@ class HomePillFadeTest {
                 fade = current
                 compositions++
             }
-            Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("home")) {
+            Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("home")
+                .restoreHomePillsOnTouch(current)) {
                 val media = Modifier.fillMaxSize()
                     .then(if (current == null) Modifier else Modifier.nestedScroll(current))
                     .clickable { pageClicks++ }
@@ -99,12 +102,13 @@ class HomePillFadeTest {
         compose.mainClock.advanceTimeBy(96)
         compose.waitForIdle()
         val before = compositions
+        release()
         drive(-18f, 8)
         val middle = shade()
         assertTrue("Expected a partial fade, observed $middle", middle in 0.05f..0.95f)
         assertEquals(tools, compose.onNodeWithTag("tools").getUnclippedBoundsInRoot())
         assertEquals(tabs, compose.onNodeWithTag("tabs").getUnclippedBoundsInRoot())
-        drive(-18f, 18)
+        drive(-18f, 24)
         assertEquals(1f, shade(), 0.01f)
         val after = compositions
         compose.onNodeWithTag("home").performTouchInput {
@@ -125,18 +129,20 @@ class HomePillFadeTest {
 
     @Test fun inertiaStaysHiddenAndRestoresBeforeStoppingInEitherDirection() {
         for (direction in listOf(-1f, 1f)) {
-            drive(14f * direction, 9)
-            drive(25f * direction, 22, NestedScrollSource.SideEffect)
+            drive(14f * direction, 9, NestedScrollSource.UserInput)
+            assertEquals(1f, alpha(), 0f)
+            release(1800f * direction)
+            drive(25f * direction, 32)
             assertEquals(0f, alpha(), 0.01f)
-            drive(3f * direction, 9, NestedScrollSource.SideEffect)
+            drive(3f * direction, 9)
             assertTrue("Restore while still coasting", alpha() in 0.05f..0.95f)
-            drive(1f * direction, 20, NestedScrollSource.SideEffect)
+            drive(1f * direction, 20)
             assertEquals(1f, alpha(), 0.01f)
         }
     }
 
     @Test fun smallNudgesHorizontalSwipesAndRestoringAListDoNotHideControls() {
-        drive(1f, 8)
+        drive(1f, 8, NestedScrollSource.UserInput)
         compose.mainClock.advanceTimeBy(96)
         assertEquals(1f, alpha(), 0f)
         compose.runOnIdle {
@@ -148,18 +154,61 @@ class HomePillFadeTest {
         }
         compose.mainClock.advanceTimeBy(160)
         assertEquals(1f, alpha(), 0f)
-        drive(1f, 35)
+        drive(18f, 35)
         assertEquals(1f, alpha(), 0f)
     }
 
-    @Test fun switchingPagesOrDisablingTheEffectDoesNotCarryAHiddenPillOver() {
+    @Test fun releasingWithoutEnoughInertiaNeverDimsEitherPill() {
+        drive(-22f, 24, NestedScrollSource.UserInput)
+        assertEquals(1f, alpha(), 0f)
+        release(0f)
+        compose.mainClock.advanceTimeBy(160)
+        assertEquals(1f, alpha(), 0f)
+        release(-150f)
+        drive(-2f, 24)
+        assertEquals(1f, alpha(), 0f)
+        // A fast release at the edge has no consumed motion.
+        release(-2500f)
+        drive(0f, 12)
+        assertEquals(1f, alpha(), 0f)
+    }
+
+    @Test fun hittingTheEdgeStopsTheFadeBeforeTheNextSpeedSample() {
+        release()
+        drive(-20f, 32)
+        assertEquals(0f, alpha(), 0.01f)
+        compose.runOnUiThread {
+            val result = runBlocking {
+                requireNotNull(fade).onPostFling(Velocity(0f, -1100f), Velocity(0f, -700f))
+            }
+            assertEquals(Velocity.Zero, result)
+        }
+        // No release means subsequent programmatic movement cannot re-arm the effect.
         drive(-18f, 24)
+        assertEquals(1f, alpha(), 0.01f)
+    }
+
+    @Test fun fadeOutIsGradualAndStopsOnNewUserInput() {
+        release()
+        drive(-24f, 11)
+        val midway = alpha()
+        assertTrue("Keep a visible mid-fade after 176 ms, got $midway", midway in 0.40f..0.80f)
+        drive(20f, 24, NestedScrollSource.UserInput)
+        assertEquals(1f, alpha(), 0.001f)
+        drive(-16f, 28)
+        assertEquals("No new release after interruption", 1f, alpha(), 0.001f)
+    }
+
+    @Test fun switchingPagesOrDisablingTheEffectDoesNotCarryAHiddenPillOver() {
+        release()
+        drive(-18f, 32)
         assertEquals(0f, alpha(), 0.01f)
         compose.runOnIdle { pane = grid }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(48)
         assertEquals(1f, alpha(), 0f)
-        drive(-18f, 24)
+        release()
+        drive(-18f, 32)
         assertEquals(0f, alpha(), 0.01f)
         compose.runOnIdle { pane = null }
         compose.waitForIdle()
@@ -168,7 +217,7 @@ class HomePillFadeTest {
         assertEquals(0f, shade(), 0.01f)
     }
 
-    @Test fun holdingStillAfterAVerticalDragRestoresListAndGridWithoutLiftingTheFinger() {
+    @Test fun draggingAndHoldingOnListsAndGridsKeepsBothPillsFullyVisible() {
         for (next in listOf(list, grid)) {
             compose.runOnIdle { pane = next }
             compose.waitForIdle()
@@ -180,10 +229,16 @@ class HomePillFadeTest {
                 compose.mainClock.advanceTimeByFrame()
             }
             assertTrue(next.isScrollInProgress)
-            assertEquals(0f, alpha(), 0.03f)
+            assertEquals(1f, alpha(), 0f)
             compose.mainClock.advanceTimeBy(650)
             assertEquals(1f, alpha(), 0.01f)
-            page.performTouchInput { cancel() }
+            page.performTouchInput {
+                advanceEventTime(650)
+                moveBy(Offset.Zero)
+                up()
+            }
+            compose.mainClock.advanceTimeBy(176)
+            assertEquals("A stationary release must not flash", 1f, alpha(), 0f)
         }
     }
 
@@ -208,17 +263,26 @@ class HomePillFadeTest {
     }
 
     @Test fun aSecondSwipeReversesThePartialFadeWithoutJumping() {
-        drive(-12f, 22)
+        release()
+        drive(-12f, 32)
         compose.mainClock.advanceTimeBy(124)
         val partial = alpha()
         assertTrue(partial in 0.01f..0.99f)
+        release(1800f)
         drive(18f, 1)
         assertTrue(abs(alpha() - partial) < 0.25f)
-        drive(18f, 20)
+        drive(18f, 32)
         assertEquals(0f, alpha(), 0.01f)
     }
 
-    private fun drive(dy: Float, steps: Int, source: NestedScrollSource = NestedScrollSource.UserInput) {
+    private fun release(velocity: Float = -1800f) {
+        compose.runOnUiThread {
+            val consumed = runBlocking { requireNotNull(fade).onPreFling(Velocity(0f, velocity)) }
+            assertEquals(Velocity.Zero, consumed)
+        }
+    }
+
+    private fun drive(dy: Float, steps: Int, source: NestedScrollSource = NestedScrollSource.SideEffect) {
         repeat(steps) {
             compose.runOnUiThread {
                 assertEquals(Offset.Zero, requireNotNull(fade).onPostScroll(Offset(0f, dy), Offset.Zero, source))

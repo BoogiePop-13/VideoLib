@@ -81,9 +81,14 @@ class HomePillIntegrationTest {
         val top = search.getUnclippedBoundsInRoot()
         val bottom = tabs.getUnclippedBoundsInRoot()
         val media = startDrag()
+        assertEquals(top, search.assertIsDisplayed().getUnclippedBoundsInRoot())
+        assertEquals(bottom, tabs.assertIsDisplayed().getUnclippedBoundsInRoot())
+        fling(media)
         search.assertIsNotDisplayed()
         tabs.assertIsNotDisplayed()
-        compose.mainClock.advanceTimeBy(600)
+        // Touch again without crossing touch slop. Controls should return while held.
+        media.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(400)
         assertEquals(top, search.assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot())
         assertEquals(bottom, tabs.assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot())
         media.performTouchInput { cancel() }
@@ -93,7 +98,7 @@ class HomePillIntegrationTest {
         val close = compose.onNodeWithContentDescription("关闭搜索")
         close.assertIsDisplayed()
         compose.mainClock.autoAdvance = false
-        startDrag().performTouchInput { cancel() }
+        fling(startDrag())
         close.assertIsDisplayed().assertIsEnabled()
     }
 
@@ -102,9 +107,17 @@ class HomePillIntegrationTest {
         compose.runOnIdle { library.toggle(videos.first()) }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(500)
-        val drag = startDrag()
+        fling(startDrag())
         compose.onNodeWithContentDescription("取消").assertIsDisplayed().assertIsEnabled()
-        drag.performTouchInput { cancel() }
+    }
+
+    private fun fling(page: SemanticsNodeInteraction) {
+        page.performTouchInput {
+            repeat(6) { moveBy(Offset(0f, -48.dp.toPx()), delayMillis = 16) }
+            up()
+        }
+        compose.mainClock.advanceTimeBy(448)
+        compose.waitForIdle()
     }
 
     private fun startDrag(): SemanticsNodeInteraction {
@@ -112,7 +125,7 @@ class HomePillIntegrationTest {
         val visible = media.fetchSemanticsNodes().indexOfFirst { !it.boundsInRoot.isEmpty }
         check(visible >= 0) { "No visible library pane" }
         val page = media[visible]
-        page.performTouchInput { down(Offset(center.x, height * 0.7f)) }
+        page.performTouchInput { down(Offset(center.x, height * 0.9f)) }
         repeat(24) {
             page.performTouchInput { moveBy(Offset(0f, -12.dp.toPx()), delayMillis = 16) }
             compose.mainClock.advanceTimeByFrame()

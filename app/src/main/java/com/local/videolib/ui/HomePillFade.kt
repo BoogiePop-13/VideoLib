@@ -2,6 +2,8 @@ package com.local.videolib.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -15,8 +17,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -35,13 +40,10 @@ internal fun rememberHomePillFade(state: ScrollableState?): HomePillFade? {
 }
 
 private const val SampleNanos = 32_000_000L
-private const val MinimumTravelDp = 12f
-private const val DragHideDpPerSecond = 220f
-private const val DragShowDpPerSecond = 105f
 private const val FlingHideDpPerSecond = 500f
 private const val FlingShowDpPerSecond = 340f
 
-/** One frame clock for both pills. Only measure consumed vertical motion, never raw finger travel. */
+/** The two pills share one opacity. Only a released, moving vertical fling may dim them. */
 @Stable
 internal class HomePillFade(private val scope: CoroutineScope, private val density: Float) : NestedScrollConnection {
     private val opacity = Animatable(1f)
@@ -50,51 +52,70 @@ internal class HomePillFade(private val scope: CoroutineScope, private val densi
 
     private var sampling: Job? = null
     private var distanceDp = 0f
-    private var coasting = false
     private var hidden = false
 
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        val fling = source == NestedScrollSource.SideEffect
-        // Only a user gesture may start a session. Its inertia may continue one.
-        if (!fling || sampling?.isActive == true) recordMotion(consumed.y, fling)
-        return Offset.Zero
-    }
-
-    fun recordMotion(deltaPx: Float, fling: Boolean = false) {
-        if (deltaPx == 0f) return
-        distanceDp += abs(deltaPx) / density
-        coasting = fling
-        if (sampling?.isActive == true) return
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        interrupt()
+        if (abs(available.y) / density < FlingHideDpPerSecond) return Velocity.Zero
         sampling = scope.launch {
             var sampleStart = withFrameNanos { it }
-            var travel = 0f
             while (true) {
                 val now = withFrameNanos { it }
                 val elapsed = now - sampleStart
                 if (elapsed < SampleNanos) continue
                 sampleStart = now
-                val distance = distanceDp
+                val speed = distanceDp * 1_000_000_000f / elapsed
                 distanceDp = 0f
-                if (distance == 0f) {
-                    // This also covers a finger that stops without lifting and a fling hitting an edge.
-                    setHidden(false)
-                    break
-                }
-                val speed = distance * 1_000_000_000f / elapsed
-                // Start restoring earlier during deceleration. Separate thresholds prevent flicker.
-                val showSpeed = if (coasting) FlingShowDpPerSecond else DragShowDpPerSecond
-                val hideSpeed = if (coasting) FlingHideDpPerSecond else DragHideDpPerSecond
-                travel = if (speed <= showSpeed) 0f else travel + distance
-                if (speed <= showSpeed) setHidden(false)
-                else if (travel >= MinimumTravelDp && speed >= hideSpeed) setHidden(true)
+                // Require real travel after release. An edge hit or slow tail ends this fade.
+                if (speed <= FlingShowDpPerSecond) break
+                if (speed >= FlingHideDpPerSecond) setHidden(true)
             }
+            setHidden(false)
         }
+        return Velocity.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (sampling?.isActive == true) {
+            if (source == NestedScrollSource.UserInput) interrupt()
+            else distanceDp += abs(consumed.y) / density
+        }
+        return Offset.Zero
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        interrupt()
+        return Velocity.Zero
+    }
+
+    fun interrupt() {
+        sampling?.cancel()
+        sampling = null
+        distanceDp = 0f
+        setHidden(false)
     }
 
     private fun setHidden(value: Boolean) {
         if (hidden == value) return
         hidden = value
-        scope.launch { opacity.animateTo(if (value) 0f else 1f, librarySpring()) }
+        scope.launch {
+            opacity.animateTo(
+                targetValue = if (value) 0f else 1f,
+                animationSpec = if (value) HomePillFadeOut else librarySpring(),
+                initialVelocity = 0f,
+            )
+        }
+    }
+}
+
+/** Restore on first contact, even before a new drag crosses touch slop. Never consume input. */
+internal fun Modifier.restoreHomePillsOnTouch(fade: HomePillFade?): Modifier {
+    if (fade == null) return this
+    return pointerInput(fade) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            fade.interrupt()
+        }
     }
 }
 

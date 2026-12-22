@@ -308,9 +308,9 @@ fun VideoLibraryScreen() {
         modifier = Modifier.background(pageCanvas),
         edgeColor = pageCanvas,
         scrollState = scrollState,
-        onScrollbarDrag = { delta ->
+        onScrollbarDrag = {
             pageScroll.clearRestoredAnchor()
-            homeFade?.recordMotion(delta)
+            homeFade?.interrupt()
         },
         allowActionShadowOverflow = true,
         actions = { headerOverlap ->
@@ -346,6 +346,7 @@ fun VideoLibraryScreen() {
             }
         }
         Scaffold(
+            modifier = Modifier.restoreHomePillsOnTouch(homeFade),
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { padding ->
