@@ -1,6 +1,8 @@
 package com.local.videolib.player
 
 import android.Manifest
+import android.view.ViewGroup
+import android.widget.ImageButton
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -24,15 +26,21 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.view.children
+import androidx.core.view.descendants
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.lifecycle.ViewModelProvider
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.ui.LibraryViewModel
 import com.local.videolib.ui.VideoLibraryScreen
+import com.local.videolib.ui.components.OneUiCollapsingPageView
 import com.local.videolib.ui.components.OneUiHeaderTestActivity
 import com.local.videolib.ui.components.PillMenuOverlayHost
 import com.local.videolib.ui.theme.VideoLibTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,9 +60,70 @@ class LibraryWindowRestoreTest {
 
     @Test fun insideFolderListKeepsItsFolderAndScrollOffset() = roundTrip(folder = true, mode = 2)
 
-    private fun roundTrip(folder: Boolean, mode: Int) {
-        var playing by mutableStateOf(false)
-        lateinit var model: LibraryViewModel
+    private fun header(): OneUiCollapsingPageView =
+        (compose.activity.window.decorView as ViewGroup)
+            .descendants.filterIsInstance<OneUiCollapsingPageView>().single()
+
+    private fun setExpanded(value: Boolean) {
+        compose.runOnIdle { header().root.setExpanded(value, false) }
+        compose.mainClock.advanceTimeBy(96)
+        compose.waitForIdle()
+    }
+
+    @Test fun folderBackRestoresTheExpandedOrCollapsedParentIndependently() {
+        showLibrary(folder = true, mode = 0)
+        val compact = compose.runOnIdle { header().headerHeightPx.intValue }
+        setExpanded(true)
+        val expanded = compose.runOnIdle { header().headerHeightPx.intValue }
+        assertTrue("Expand the folder header first", expanded > compact)
+        val folder = compose.runOnIdle { model.filteredFolders.first() }
+        repeat(2) { turn ->
+            val expectExpanded = turn == 0
+            if (!expectExpanded) setExpanded(false)
+            compose.onNodeWithText(folder.name).performClick()
+            compose.mainClock.advanceTimeBy(350)
+            compose.runOnIdle {
+                assertEquals(folder.id, model.currentFolder?.id)
+                assertEquals("Start each detail page compact", compact, header().headerHeightPx.intValue)
+            }
+            if (!expectExpanded) setExpanded(true)
+            compose.runOnIdle {
+                if (expectExpanded) compose.activity.onBackPressedDispatcher.onBackPressed()
+                else header().root.toolbar.children.filterIsInstance<ImageButton>().first().performClick()
+            }
+            compose.mainClock.advanceTimeBy(350)
+            compose.runOnIdle {
+                assertNull(model.currentFolder)
+                assertEquals(if (expectExpanded) expanded else compact, header().headerHeightPx.intValue)
+            }
+        }
+    }
+
+    @Test fun expandedParentSurvivesPlaybackInsideAFolder() {
+        showLibrary(folder = true, mode = 1)
+        setExpanded(true)
+        val before = compose.runOnIdle { header().headerHeightPx.intValue }
+        compose.onNodeWithText("Travel").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { playing = true }
+        compose.onNodeWithTag("player-window").assertIsDisplayed()
+        compose.runOnIdle { playing = false }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals("Travel", model.currentFolder?.name)
+            header().root.toolbar.children.filterIsInstance<ImageButton>().first().performClick()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertNull(model.currentFolder)
+            assertEquals(before, header().headerHeightPx.intValue)
+        }
+    }
+
+    private var playing by mutableStateOf(false)
+    private lateinit var model: LibraryViewModel
+
+    private fun showLibrary(folder: Boolean, mode: Int) {
         compose.runOnUiThread {
             val activity = compose.activity
             shadowOf(activity.application).grantPermissions(Manifest.permission.READ_MEDIA_VIDEO)
@@ -74,6 +143,11 @@ class LibraryWindowRestoreTest {
             }
         }
         compose.waitUntil(10_000) { !model.loading }
+        compose.waitForIdle()
+    }
+
+    private fun roundTrip(folder: Boolean, mode: Int) {
+        showLibrary(folder, mode)
         compose.runOnIdle {
             assertEquals(96, model.videos.size)
             if (folder) model.openFolder(model.folders.single())

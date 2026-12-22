@@ -211,7 +211,7 @@ private fun FolderCard(
                 modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
             )
             Text(
-                text = "${folder.count} · ${folder.relativePath.trimEnd('/')}",
+                text = folder.count.toString(),
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -315,7 +315,7 @@ private fun FolderRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = (if (hidden) "已隐藏 · " else "") + "${folder.count} · ${folder.relativePath.trimEnd('/')}",
+                text = (if (hidden) "已隐藏 · " else "") + folder.count.toString(),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

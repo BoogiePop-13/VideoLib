@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.Toolbar
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.IntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.descendants
 import com.local.videolib.R
 import com.local.videolib.ui.settings.OneUiSettingsLayout
 import com.local.videolib.ui.settings.OneUiSettingsOverlay
@@ -71,6 +74,8 @@ internal fun OneUiCollapsingPage(
     scrollState: ScrollableState? = null,
     onScrollbarDrag: (Float) -> Unit = {},
     allowActionShadowOverflow: Boolean = false,
+    savedExpansion: MutableState<Boolean>? = null,
+    titleOpacity: () -> Float = { 1f },
     actions: @Composable (headerOverlap: () -> Float) -> Unit,
     content: @Composable (headerHeight: IntState) -> Unit,
 ) {
@@ -107,7 +112,10 @@ internal fun OneUiCollapsingPage(
                     )
                 }
             },
-            update = { host -> host.update(title, subtitle, pageKey, onBack) },
+            update = { host ->
+                host.update(title, subtitle, pageKey, onBack, savedExpansion)
+                host.setTitleOpacity(titleOpacity())
+            },
             onRelease = { host -> host.close() },
             modifier = modifier.fillMaxSize(),
         )
@@ -162,6 +170,9 @@ internal class OneUiCollapsingPageView(
     )
     var scrollPosition: () -> Int = { 0 }
     private var pageKey: Any? = null
+    private var backAction: (() -> Unit)? = null
+    private var savedExpansion: MutableState<Boolean>? = null
+    private var titleLabels = emptyList<TextView>()
     private val body = ComposeView(themed)
     private val actions = ComposeView(themed)
     private val overlay = root.findViewById<ComposeView>(R.id.settings_glass_container)
@@ -194,6 +205,9 @@ internal class OneUiCollapsingPageView(
             scrollOffset = { scrollPosition() },
             onHeaderBottomChanged = { height ->
                 if (headerHeightPx.intValue != height) {
+                    val bar = root.appBarLayout
+                    val range = bar.totalScrollRange
+                    if (range > 0) savedExpansion?.value = -bar.top < range / 2f
                     headerHeightPx.intValue = height
                     body.requestLayout()
                 }
@@ -214,14 +228,36 @@ internal class OneUiCollapsingPageView(
         }
     }
 
-    fun update(title: String, subtitle: String, pageKey: Any, onBack: (() -> Unit)?) {
-        if (root.collapsedTitle?.toString() != title) root.setTitle(title)
-        if (root.collapsedSubtitle?.toString() != subtitle) root.setSubtitle(subtitle)
-        layout.setBackAction(onBack)
+    fun update(
+        title: String,
+        subtitle: String,
+        pageKey: Any,
+        onBack: (() -> Unit)?,
+        savedExpansion: MutableState<Boolean>? = null,
+    ) {
+        this.savedExpansion = savedExpansion
+        val titleChanged = root.collapsedTitle?.toString() != title
+        val subtitleChanged = root.collapsedSubtitle?.toString() != subtitle
+        if (titleChanged) root.setTitle(title)
+        if (subtitleChanged) root.setSubtitle(subtitle)
+        if (titleChanged || subtitleChanged) {
+            titleLabels = root.appBarLayout.descendants.filterIsInstance<TextView>()
+                .filter { it.text.toString() == title || it.text.toString() == subtitle }
+                .toList()
+        }
+        if (this.pageKey != pageKey || backAction !== onBack) {
+            backAction = onBack
+            layout.setBackAction(onBack)
+        }
         if (this.pageKey != pageKey) {
             this.pageKey = pageKey
-            root.setExpanded(false, false)
+            root.setExpanded(savedExpansion?.value ?: false, false)
         }
+    }
+
+    fun setTitleOpacity(opacity: Float) {
+        // Keep horizontal fading independent of SESL's vertical collapse and content overlap.
+        titleLabels.forEach { if (it.transitionAlpha != opacity) it.transitionAlpha = opacity }
     }
 
     override fun close() {

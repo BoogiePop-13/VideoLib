@@ -98,6 +98,7 @@ import com.local.videolib.ui.components.OneUiEmptyContent
 import com.local.videolib.ui.components.OneUiLoadingIndicator
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private const val ACCESS_NONE = 0
@@ -157,6 +158,7 @@ fun VideoLibraryScreen() {
     }
 
     val pagerState = rememberLibraryPagerState(controller)
+    val homeTitleExpanded = rememberSaveable { mutableStateOf(false) }
     val tab by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
     val tabScope = rememberCoroutineScope()
     val viewMode = controller.viewMode
@@ -303,6 +305,13 @@ fun VideoLibraryScreen() {
         title = selectionTitle ?: pageTitle,
         subtitle = if (selectionTitle == null) pageSubtitle else "",
         pageKey = folder?.id?.let { "folder:$it" } ?: "library",
+        savedExpansion = if (folder == null) homeTitleExpanded else null,
+        titleOpacity = {
+            // At the midpoint the pager switches labels, with the text fully transparent.
+            if (folder == null && selectionTitle == null) {
+                (1f - 2f * abs(pagerState.currentPageOffsetFraction)).coerceIn(0f, 1f)
+            } else 1f
+        },
         scrollOffset = {
             val index = if (viewMode == 2) pageScroll.list.firstVisibleItemIndex else pageGrid.firstVisibleItemIndex
             if (index > 0) Int.MAX_VALUE else if (viewMode == 2) {
@@ -612,7 +621,9 @@ fun VideoLibraryScreen() {
                                         else -> {
                                             if (folder == null) {
                                                 LibraryTabPill(pagerState, onSelect = { page ->
-                                                    tabScope.launch { pagerState.animateScrollToPage(page) }
+                                                    tabScope.launch {
+                                                        pagerState.animateScrollToPage(page, animationSpec = LibraryTabSwitchSpec)
+                                                    }
                                                 })
                                             }
                                         }
