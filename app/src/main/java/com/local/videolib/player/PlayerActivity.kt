@@ -1,6 +1,7 @@
 package com.local.videolib.player
 
 import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
@@ -73,6 +74,7 @@ class PlayerActivity : ComponentActivity() {
         if (uri != null) importSubtitle(uri, subtitlePickerKey)
     }
 
+    private val pipEntry = PlayerPipEntry(this)
     private var pipMode by mutableStateOf(false)
     private var pipEntryPending = false
     private var lastPipActionsPlaying: Boolean? = null
@@ -146,7 +148,7 @@ class PlayerActivity : ComponentActivity() {
                             onRotate = { rotate() },
                             onExit = ::leavePlayer,
                             miniMode = pipMode,
-                            onEnterPip = ::enterPipMode,
+                            onEnterPip = { enterPipMode(manual = true) },
                             onAudioOnly = { enterAudioMode() },
                             subtitleImporting = subtitleImporting,
                             onImportSubtitle = { pickSubtitle() },
@@ -215,6 +217,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        pipEntry.onModeChanged(false)
         setIntent(intent)
         pendingOpen = intent.takeIf { it.hasExtra(EXTRA_URI) }
         if (activityVisible) openPendingOrResume()
@@ -311,7 +314,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isInPictureInPictureMode) pipEntryPending = false
+        if (!isInPictureInPictureMode) {
+            pipEntryPending = false
+            pipEntry.onModeChanged(false)
+        }
         updatePlayerStatusBar()
         longPressSpeedEnabled = prefs.longPressSpeedEnabled
         seekPreviewEnabled = prefs.seekPreviewEnabled
@@ -385,7 +391,7 @@ class PlayerActivity : ComponentActivity() {
                 p.playWhenReady && p.playbackState != Player.STATE_ENDED,
                 prefs.backgroundPlaybackOptions, reason, audioOnlyRequested, prefs.autoPipEnabled,
             ) == BackgroundAction.PICTURE_IN_PICTURE
-        ) enterPipMode()
+        ) enterPipMode(manual = false)
     }
 
     /** Parameters shared by manual entry and automatic entry on leaving for Home. */
@@ -415,18 +421,23 @@ class PlayerActivity : ComponentActivity() {
         }.onSuccess { lastPipActionsPlaying = playing }
     }
 
-    private fun enterPipMode() {
+    private fun enterPipMode(manual: Boolean) {
         if (isInPictureInPictureMode || pipEntryPending || isFinishing || isDestroyed) return
         val p = player ?: return
         val playing = p.isPlaying
         val params = pipEntryParams(playing)
         pipEntryPending = true
         lastPipActionsPlaying = playing
-        val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+        val entered = pipEntry.enter(params, manual)
         if (!entered) {
             pipEntryPending = false
             lastPipActionsPlaying = null
         }
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (pipState.isTransitioningToPip) pipEntry.onTransitionToPip()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -436,6 +447,7 @@ class PlayerActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipEntryPending = false
         pipMode = isInPictureInPictureMode
+        pipEntry.onModeChanged(isInPictureInPictureMode)
         if (isInPictureInPictureMode) updatePipActions() else {
             lastPipActionsPlaying = null
             updatePlayerStatusBar()
