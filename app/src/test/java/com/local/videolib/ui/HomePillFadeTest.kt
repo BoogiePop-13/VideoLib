@@ -127,7 +127,7 @@ class HomePillFadeTest {
         compose.runOnIdle { assertEquals(1, toolClicks) }
     }
 
-    @Test fun inertiaStaysHiddenAndRestoresBeforeStoppingInEitherDirection() {
+    @Test fun inertiaStaysHiddenUntilStoppingInEitherDirection() {
         compose.runOnIdle { list.requestScrollToItem(120) }
         compose.mainClock.advanceTimeBy(64)
         for (direction in listOf(-1f, 1f)) {
@@ -137,9 +137,13 @@ class HomePillFadeTest {
             drive(25f * direction, 38)
             assertEquals(0f, alpha(), 0.01f)
             drive(3f * direction, 14)
-            assertTrue("Restore while still coasting", alpha() in 0.05f..0.95f)
-            drive(1f * direction, 24)
-            assertEquals(1f, alpha(), 0.01f)
+            drive(0.2f * direction, 24)
+            assertEquals("The slow tail is still moving", 0f, alpha(), 0f)
+            finishFling()
+            compose.mainClock.advanceTimeBy(256)
+            assertTrue("Fade-in starts after stopping", alpha() in 0.40f..0.60f)
+            compose.mainClock.advanceTimeBy(288)
+            assertEquals(1f, alpha(), 0f)
         }
     }
 
@@ -205,7 +209,7 @@ class HomePillFadeTest {
         compose.mainClock.advanceTimeByFrame()
         assertEquals("Fade-out should be complete on the first frame after 500 ms", 0f, alpha(), 0f)
 
-        compose.runOnUiThread { requireNotNull(fade).interrupt() }
+        finishFling()
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.advanceTimeBy(240)
         assertEquals("Both fades use the same easing", 1f - after240ms, alpha(), 0.001f)
@@ -312,7 +316,11 @@ class HomePillFadeTest {
         var frame = 0
         do {
             compose.mainClock.advanceTimeBy(32L)
-            lowest = minOf(lowest, alpha())
+            val value = alpha()
+            if (lowest == 0f && current.isScrollInProgress) {
+                assertEquals("Controls reappeared while scrolling", 0f, value, 0f)
+            }
+            lowest = minOf(lowest, value)
             frame++
         } while (frame < 96 && (frame < 12 || current.isScrollInProgress))
         compose.mainClock.advanceTimeBy(560L)
@@ -320,24 +328,44 @@ class HomePillFadeTest {
         return lowest
     }
 
-    @Test fun aRealFlingFadesBackInDuringItsSlowTail() {
+    @Test fun aRealFlingStaysHiddenThroughItsLastMovingFrame() {
         compose.onNodeWithTag("home").performTouchInput {
             swipe(Offset(center.x, height * 0.90f), Offset(center.x, height * 0.1f), durationMillis = 120)
         }
         var hiddenWhileMoving = false
-        var restoringWhileMoving = false
+        var tailFrames = 0
         var frame = 0
         do {
             compose.mainClock.advanceTimeByFrame()
             val opacity = alpha()
-            if (list.isScrollInProgress && opacity < 0.01f) hiddenWhileMoving = true
-            if (hiddenWhileMoving && list.isScrollInProgress && opacity > 0.1f) restoringWhileMoving = true
+            if (list.isScrollInProgress && opacity == 0f) hiddenWhileMoving = true
+            if (hiddenWhileMoving && list.isScrollInProgress) {
+                tailFrames++
+                assertEquals("Frame $frame is still in motion", 0f, opacity, 0f)
+            }
             frame++
         } while (frame < 150 && (frame < 12 || list.isScrollInProgress))
         assertTrue("Fling must keep both pills hidden", hiddenWhileMoving)
-        assertTrue("Opacity must start rising before the last frame of the fling", restoringWhileMoving)
-        compose.mainClock.advanceTimeBy(550)
+        assertTrue("Exercise the slow tail", tailFrames > 5)
+        assertFalse(list.isScrollInProgress)
+        assertEquals("No head start on the first idle frame", 0f, alpha(), 0.001f)
+        compose.mainClock.advanceTimeBy(256)
+        assertTrue("Fade-in should start immediately after stopping", alpha() in 0.40f..0.60f)
+        compose.mainClock.advanceTimeBy(288)
         assertEquals(1f, alpha(), 0f)
+    }
+
+    @Test fun cancellingMotionWithoutAnotherTouchRestoresTheControls() {
+        compose.onNodeWithTag("home").performTouchInput {
+            swipe(Offset(center.x, height * 0.90f), Offset(center.x, height * 0.1f), durationMillis = 120)
+        }
+        compose.mainClock.advanceTimeBy(608)
+        assertTrue(list.isScrollInProgress)
+        assertEquals(0f, alpha(), 0f)
+        compose.runOnIdle { list.requestScrollToItem(48) }
+        compose.mainClock.advanceTimeBy(560)
+        assertFalse(list.isScrollInProgress)
+        assertEquals("A cancelled fling must not leave the controls hidden", 1f, alpha(), 0f)
     }
 
     @Test fun aSecondSwipeReversesThePartialFadeWithoutJumping() {
@@ -345,6 +373,7 @@ class HomePillFadeTest {
         compose.mainClock.advanceTimeBy(64)
         release()
         drive(-12f, 38)
+        finishFling()
         compose.mainClock.advanceTimeBy(232)
         val partial = alpha()
         assertTrue(partial in 0.01f..0.99f)
@@ -353,6 +382,13 @@ class HomePillFadeTest {
         assertTrue(abs(alpha() - partial) < 0.25f)
         drive(18f, 38)
         assertEquals(0f, alpha(), 0.01f)
+    }
+
+    private fun finishFling() {
+        compose.runOnUiThread {
+            val consumed = runBlocking { requireNotNull(fade).onPostFling(Velocity.Zero, Velocity.Zero) }
+            assertEquals(Velocity.Zero, consumed)
+        }
     }
 
     private fun release(velocity: Float = -3000f) {

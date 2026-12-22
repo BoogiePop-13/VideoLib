@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -43,7 +45,7 @@ internal fun rememberHomePillFade(state: ScrollableState?): HomePillFade? {
 
 private const val SampleNanos = 32_000_000L
 private const val FlingHideDpPerSecond = 500f
-private const val FlingShowDpPerSecond = 340f
+private const val MinPredictedSpeedDpPerSecond = 340f
 
 // Budget for the first speed sample, animation startup and a short fully hidden interval.
 private val FadeHorizonNanos = HomePillFadeSpec.durationMillis * 1_000_000L + 4 * SampleNanos
@@ -61,7 +63,7 @@ internal class HomePillFade(
     val alpha get() = opacity.value.coerceIn(0f, 1f)
     val placed by derivedStateOf { alpha > 0f }
 
-    private var sampling: Job? = null
+    private var flingJob: Job? = null
     private var distanceDp = 0f
     private var hidden = false
 
@@ -71,7 +73,7 @@ internal class HomePillFade(
         val speed = abs(velocityY)
         if (speed < FlingHideDpPerSecond * pixelsPerDp) return false
         val tailSpeed = decay.getVelocityFromNanos(FadeHorizonNanos, 0f, speed)
-        if (tailSpeed <= FlingShowDpPerSecond * pixelsPerDp) return false
+        if (tailSpeed <= MinPredictedSpeedDpPerSecond * pixelsPerDp) return false
 
         val indicator = state.scrollIndicatorState ?: return false
         val offset = indicator.scrollOffset
@@ -85,40 +87,42 @@ internal class HomePillFade(
     override suspend fun onPreFling(available: Velocity): Velocity {
         interrupt()
         if (!canFinishFade(available.y)) return Velocity.Zero
-        sampling = scope.launch {
-            var sampleStart = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val elapsed = now - sampleStart
-                if (elapsed < SampleNanos) continue
-                sampleStart = now
-                val speed = distanceDp * 1_000_000_000f / elapsed
-                distanceDp = 0f
-                // Require real travel after release. An edge hit or slow tail ends this fade.
-                if (speed <= FlingShowDpPerSecond) break
-                if (speed >= FlingHideDpPerSecond) setHidden(true)
+        flingJob = scope.launch {
+            // Check the initial motion once. A slow frame is not a signal that scrolling ended.
+            val start = withFrameNanos { it }
+            var elapsed: Long
+            do {
+                elapsed = withFrameNanos { it } - start
+            } while (elapsed < SampleNanos)
+            if (distanceDp * 1_000_000_000f / elapsed < FlingHideDpPerSecond) return@launch
+
+            setHidden(true)
+            // Cancellation can end scrolling without a nested post-fling callback.
+            if (state.isScrollInProgress) {
+                snapshotFlow { state.isScrollInProgress }.first { !it }
+                setHidden(false)
             }
-            setHidden(false)
         }
         return Velocity.Zero
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (sampling?.isActive == true) {
-            if (source == NestedScrollSource.UserInput) interrupt()
-            else distanceDp += abs(consumed.y) / pixelsPerDp
+        if (source == NestedScrollSource.UserInput) {
+            if (hidden || flingJob?.isActive == true) interrupt()
+        } else if (!hidden && flingJob?.isActive == true) {
+            distanceDp += abs(consumed.y) / pixelsPerDp
         }
         return Offset.Zero
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        interrupt()
+        if (!hidden || !state.isScrollInProgress) interrupt()
         return Velocity.Zero
     }
 
     fun interrupt() {
-        sampling?.cancel()
-        sampling = null
+        flingJob?.cancel()
+        flingJob = null
         distanceDp = 0f
         setHidden(false)
     }
