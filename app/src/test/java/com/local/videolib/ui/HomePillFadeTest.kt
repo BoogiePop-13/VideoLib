@@ -128,10 +128,12 @@ class HomePillFadeTest {
     }
 
     @Test fun inertiaStaysHiddenAndRestoresBeforeStoppingInEitherDirection() {
+        compose.runOnIdle { list.requestScrollToItem(120) }
+        compose.mainClock.advanceTimeBy(64)
         for (direction in listOf(-1f, 1f)) {
             drive(14f * direction, 9, NestedScrollSource.UserInput)
             assertEquals(1f, alpha(), 0f)
-            release(1800f * direction)
+            release(3000f * direction)
             drive(25f * direction, 38)
             assertEquals(0f, alpha(), 0.01f)
             drive(3f * direction, 14)
@@ -267,6 +269,57 @@ class HomePillFadeTest {
         }
     }
 
+    @Test fun ordinaryFlingsEitherStayVisibleOrCompleteTheFade() {
+        val durationsMs = listOf(640L, 400L, 320L, 256L, 224L, 208L, 192L, 176L, 160L, 128L)
+        val minima = durationsMs.map { duration ->
+            lowestOpacityDuringFling(duration, startIndex = 120)
+        }
+        assertEquals("Short flings should leave both pills visible", 1f, minima.first(), 0f)
+        assertEquals("Long flings should still hide both pills", 0f, minima.last(), 0f)
+        assertTrue("Partial fades at the threshold: $minima", minima.all { it == 1f || it == 0f })
+        assertTrue("Higher speeds should not turn the effect back off", minima.zipWithNext().all { (a, b) -> a >= b })
+    }
+
+    @Test fun fastFlingsTooCloseToEitherEndDoNotFlash() {
+        val end = lowestOpacityDuringFling(128L, startIndex = 274)
+        val start = lowestOpacityDuringFling(128L, startIndex = 17, reverse = true)
+        assertEquals("Near the end", 1f, end, 0f)
+        assertEquals("Near the start", 1f, start, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h892dp-port-xhdpi")
+    fun gridAtHigherDensityAlsoChecksBothDirectionsAndRemainingSpace() {
+        compose.runOnIdle { pane = grid }
+        compose.mainClock.advanceTimeBy(64L)
+        assertEquals(1f, lowestOpacityDuringFling(320L, startIndex = 120, reverse = true), 0f)
+        assertEquals(0f, lowestOpacityDuringFling(144L, startIndex = 120, reverse = true), 0f)
+        assertEquals(1f, lowestOpacityDuringFling(128L, startIndex = 30, reverse = true), 0f)
+        assertEquals(1f, lowestOpacityDuringFling(128L, startIndex = 252), 0f)
+    }
+
+    private fun lowestOpacityDuringFling(durationMs: Long, startIndex: Int, reverse: Boolean = false): Float {
+        val current = requireNotNull(pane)
+        compose.runOnIdle {
+            if (current === grid) grid.requestScrollToItem(startIndex) else list.requestScrollToItem(startIndex)
+        }
+        compose.mainClock.advanceTimeBy(64L)
+        compose.onNodeWithTag("home").performTouchInput {
+            val offset = Offset(0f, if (reverse) -200.dp.toPx() else 200.dp.toPx())
+            swipe(center + offset, center - offset, durationMillis = durationMs)
+        }
+        var lowest = 1f
+        var frame = 0
+        do {
+            compose.mainClock.advanceTimeBy(32L)
+            lowest = minOf(lowest, alpha())
+            frame++
+        } while (frame < 96 && (frame < 12 || current.isScrollInProgress))
+        compose.mainClock.advanceTimeBy(560L)
+        assertEquals("Both controls should return when idle", 1f, alpha(), 0f)
+        return lowest
+    }
+
     @Test fun aRealFlingFadesBackInDuringItsSlowTail() {
         compose.onNodeWithTag("home").performTouchInput {
             swipe(Offset(center.x, height * 0.90f), Offset(center.x, height * 0.1f), durationMillis = 120)
@@ -288,19 +341,21 @@ class HomePillFadeTest {
     }
 
     @Test fun aSecondSwipeReversesThePartialFadeWithoutJumping() {
+        compose.runOnIdle { list.requestScrollToItem(120) }
+        compose.mainClock.advanceTimeBy(64)
         release()
         drive(-12f, 38)
         compose.mainClock.advanceTimeBy(232)
         val partial = alpha()
         assertTrue(partial in 0.01f..0.99f)
-        release(1800f)
+        release(3000f)
         drive(18f, 1)
         assertTrue(abs(alpha() - partial) < 0.25f)
         drive(18f, 38)
         assertEquals(0f, alpha(), 0.01f)
     }
 
-    private fun release(velocity: Float = -1800f) {
+    private fun release(velocity: Float = -3000f) {
         compose.runOnUiThread {
             val consumed = runBlocking { requireNotNull(fade).onPreFling(Velocity(0f, velocity)) }
             assertEquals(Velocity.Zero, consumed)

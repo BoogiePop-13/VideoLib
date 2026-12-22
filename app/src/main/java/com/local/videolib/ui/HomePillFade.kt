@@ -1,5 +1,6 @@
 package com.local.videolib.ui
 
+import androidx.compose.animation.SplineBasedFloatDecayAnimationSpec
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -21,6 +22,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -32,10 +34,10 @@ import kotlin.math.abs
 @Composable
 internal fun rememberHomePillFade(state: ScrollableState?): HomePillFade? {
     if (state == null) return null
-    val density = LocalDensity.current.density
-    return key(state, density) {
+    val density = LocalDensity.current
+    return key(state, density.density) {
         val scope = rememberCoroutineScope()
-        remember { HomePillFade(scope, density) }
+        remember { HomePillFade(scope, state, density) }
     }
 }
 
@@ -43,9 +45,18 @@ private const val SampleNanos = 32_000_000L
 private const val FlingHideDpPerSecond = 500f
 private const val FlingShowDpPerSecond = 340f
 
+// Budget for the first speed sample, animation startup and a short fully hidden interval.
+private val FadeHorizonNanos = HomePillFadeSpec.durationMillis * 1_000_000L + 4 * SampleNanos
+
 /** The two pills share one opacity. Only a released, moving vertical fling may dim them. */
 @Stable
-internal class HomePillFade(private val scope: CoroutineScope, private val density: Float) : NestedScrollConnection {
+internal class HomePillFade(
+    private val scope: CoroutineScope,
+    private val state: ScrollableState,
+    density: Density,
+) : NestedScrollConnection {
+    private val decay = SplineBasedFloatDecayAnimationSpec(density)
+    private val pixelsPerDp = density.density
     private val opacity = Animatable(1f)
     val alpha get() = opacity.value.coerceIn(0f, 1f)
     val placed by derivedStateOf { alpha > 0f }
@@ -54,9 +65,26 @@ internal class HomePillFade(private val scope: CoroutineScope, private val densi
     private var distanceDp = 0f
     private var hidden = false
 
+    // Decide once at release, using the same spline as the lazy list/grid. A fast fling
+    // can still hit the first or last row before the fade would finish.
+    private fun canFinishFade(velocityY: Float): Boolean {
+        val speed = abs(velocityY)
+        if (speed < FlingHideDpPerSecond * pixelsPerDp) return false
+        val tailSpeed = decay.getVelocityFromNanos(FadeHorizonNanos, 0f, speed)
+        if (tailSpeed <= FlingShowDpPerSecond * pixelsPerDp) return false
+
+        val indicator = state.scrollIndicatorState ?: return false
+        val offset = indicator.scrollOffset
+        val size = indicator.contentSize
+        val viewport = indicator.viewportSize
+        if (offset == Int.MAX_VALUE || size == Int.MAX_VALUE || viewport == Int.MAX_VALUE) return false
+        val remaining = if (velocityY < 0f) size - viewport - offset else offset
+        return remaining >= decay.getValueFromNanos(FadeHorizonNanos, 0f, speed)
+    }
+
     override suspend fun onPreFling(available: Velocity): Velocity {
         interrupt()
-        if (abs(available.y) / density < FlingHideDpPerSecond) return Velocity.Zero
+        if (!canFinishFade(available.y)) return Velocity.Zero
         sampling = scope.launch {
             var sampleStart = withFrameNanos { it }
             while (true) {
@@ -78,7 +106,7 @@ internal class HomePillFade(private val scope: CoroutineScope, private val densi
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         if (sampling?.isActive == true) {
             if (source == NestedScrollSource.UserInput) interrupt()
-            else distanceDp += abs(consumed.y) / density
+            else distanceDp += abs(consumed.y) / pixelsPerDp
         }
         return Offset.Zero
     }
