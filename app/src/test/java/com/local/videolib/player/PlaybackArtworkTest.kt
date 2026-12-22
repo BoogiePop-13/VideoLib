@@ -15,6 +15,24 @@ import org.junit.Test
 
 class PlaybackArtworkTest {
     @Test
+    fun `only the latest deferred cover starts and only once when playback is ready`() = runBlocking {
+        val reads = mutableListOf<String>()
+        val published = mutableListOf<String>()
+        val artwork = PlaybackArtwork(this, { key -> reads += key; byteArrayOf(1) }) { key, _ -> published += key }
+        artwork.load("old", ready = false)
+        artwork.load("current", ready = false)
+        yield()
+        assertTrue(reads.isEmpty())
+        artwork.onPlaybackReady()
+        artwork.onPlaybackReady()
+        yield()
+        artwork.onPlaybackReady()
+        yield()
+        assertEquals(listOf("current"), reads)
+        assertEquals(reads, published)
+    }
+
+    @Test
     fun `cover is published for the video that requested it`() = runBlocking {
         withTimeout(5_000L) {
             val owner = SupervisorJob()

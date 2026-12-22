@@ -97,7 +97,8 @@ class PlaybackService : MediaSessionService() {
         prefs = PrefsStore(this)
         sharedPrefs = getSharedPreferences("video_prefs", MODE_PRIVATE)
         sharedPrefs.registerOnSharedPreferenceChangeListener(preferenceListener)
-        player = ExoPlayer.Builder(this, SubtitleRenderersFactory(this, subtitleTiming))
+        val renderers = SubtitleRenderersFactory(this, subtitleTiming).setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -116,6 +117,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updateSubtitleDuration()
+                if (playbackState == Player.STATE_READY) artwork.onPlaybackReady()
                 if (playbackState == Player.STATE_ENDED) persistPosition()
             }
 
@@ -234,7 +236,6 @@ class PlaybackService : MediaSessionService() {
         audioOnly = false
         screenOff = !getSystemService(PowerManager::class.java).isInteractive
         hiddenReason = PlaybackPolicy.resolveExitReason(PlaybackExitReason.HOME, !screenOff)
-        applyVisibility()
         val current = player.currentMediaItem
         if (current?.mediaId != key || current.localConfiguration?.uri != uri || player.mediaItemCount != 1) {
             val memory = PlaybackMemoryStore(this)
@@ -258,8 +259,12 @@ class PlaybackService : MediaSessionService() {
             player.setMediaItem(item, resume)
             player.setPlaybackSpeed(PlaybackMemoryStore(this).preference(key).speed)
         }
+        // Re-enable video only after replacing a background or audio-only item.
+        applyVisibility()
         player.resumeVideo()
-        if (player.currentMediaItem?.mediaMetadata?.artworkData == null) artwork.load(uri.toString())
+        if (player.currentMediaItem?.mediaMetadata?.artworkData == null) {
+            artwork.load(uri.toString(), ready = player.playbackState == Player.STATE_READY)
+        }
         return SessionResult.RESULT_SUCCESS
     }
 

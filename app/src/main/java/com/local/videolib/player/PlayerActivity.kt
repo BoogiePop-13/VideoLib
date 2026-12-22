@@ -108,6 +108,7 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
     private var lastPipActionsPlaying: Boolean? = null
 
     private val playbackWindow by lazy { PlaybackWindow(window) }
+    private val startup = PlaybackStartupRecovery()
 
     private fun updateScreenTimeout() {
         val current = player ?: return playbackWindow.clear()
@@ -117,6 +118,8 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (player !== this@PlaybackHostActivity.player) return
+            startup.update(player)
             updateScreenTimeout()
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -162,12 +165,13 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
     @Composable
     private fun PlaybackContent() {
         val controller = player
-        if (controller == null) {
+        if (controller == null || mediaKey.isEmpty()) {
             Box(Modifier.fillMaxSize().background(Color.Black))
         } else {
             key(mediaKey) {
                 PlayerScreen(
                     player = controller,
+                    retryPending = startup.retryPending,
                     initialSpeed = controller.playbackParameters.speed,
                     longPressSpeedEnabled = longPressSpeedEnabled,
                     seekPreviewEnabled = seekPreviewEnabled,
@@ -201,8 +205,11 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
     internal fun openPlayer(next: Intent) {
         if (isFinishing || isDestroyed) return
         val opening = request == null
+        startup.cancel()
         request = next
         pendingOpen = next.takeIf { it.hasExtra(EXTRA_URI) }
+        // Wait for the new item before attaching a TextureView or displaying an old error.
+        if (pendingOpen != null) mediaKey = ""
         if (!opening) {
             if (activityVisible) openPendingOrResume()
             return
@@ -223,7 +230,7 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
             if (!isDestroyed && !isFinishing && controllerFuture === future) {
                 runCatching { future.get() }.onSuccess { controller ->
                     player = controller
-                    mediaKey = controller.currentMediaItem?.mediaId.orEmpty()
+                    if (pendingOpen == null) mediaKey = controller.currentMediaItem?.mediaId.orEmpty()
                     controller.addListener(playerListener)
                     if (isInPictureInPictureMode) PipActions.bind(controller)
                     updateScreenTimeout()
@@ -298,8 +305,11 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
                     leavePlayer(); return
                 }
             }
+            val uri = request.getStringExtra(EXTRA_URI).orEmpty()
+            val target = if (external) ExternalVideoPolicy.mediaKey(uri) else uri
+            if (!external) startup.begin(target)
             sendCommand(PlaybackService.COMMAND_OPEN, Bundle().apply {
-                putString(PlaybackService.ARG_URI, request.getStringExtra(EXTRA_URI))
+                putString(PlaybackService.ARG_URI, uri)
                 putLong(PlaybackService.ARG_ID, id)
                 putBoolean(PlaybackService.ARG_EXTERNAL, external)
                 putBoolean(PlaybackService.ARG_LIBRARY_WINDOW, hasLibrary)
@@ -309,6 +319,9 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
                 if (result != SessionResult.RESULT_SUCCESS) {
                     Toast.makeText(this, "无法打开视频，请检查文件及读取权限", Toast.LENGTH_LONG).show()
                     leavePlayer()
+                } else if (controller.currentMediaItem?.mediaId == target) {
+                    // Reopening the same item does not produce an item transition.
+                    mediaKey = target
                 }
             }
         } else {
@@ -341,6 +354,7 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
 
     internal fun leavePlayer() {
         if (request == null) return
+        startup.cancel()
         exitReason = PlaybackExitReason.RETURN
         if (!hasLibrary) {
             finish()
@@ -358,6 +372,7 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
     }
 
     private fun enterAudioMode() {
+        startup.cancel()
         audioOnlyRequested = true
         updateScreenTimeout()
         sendCommand(PlaybackService.COMMAND_AUDIO) { result ->
@@ -532,9 +547,15 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
         }
     }
 
+    override fun onPause() {
+        startup.cancel()
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
         activityVisible = false
+        startup.cancel()
         if (request == null) return
         playbackWindow.clear()
         val reason = PlaybackPolicy.resolveExitReason(exitReason, getSystemService(PowerManager::class.java).isInteractive)
@@ -543,6 +564,7 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
 
     private fun disconnectPlayer() {
         if (request == null) return
+        startup.cancel()
         request = null
         pendingOpen = null
         openRequestSerial++

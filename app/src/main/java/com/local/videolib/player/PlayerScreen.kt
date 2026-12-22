@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerScreen(
     player: Player,
+    retryPending: Boolean,
     initialSpeed: Float,
     longPressSpeedEnabled: Boolean,
     seekPreviewEnabled: Boolean,
@@ -104,7 +105,9 @@ internal fun PlayerScreen(
     var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
     val progressTicks = remember(chapters, marks, duration) { timelineTicks(chapters, marks, duration) }
     var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
-    var errorCode by remember(player) { mutableStateOf(player.playerError?.errorCode) }
+    var playerErrorCode by remember(player) { mutableStateOf(player.playerError?.errorCode) }
+    val errorCode = playerErrorCode.takeUnless { retryPending }
+    var prepared by remember(player) { mutableStateOf(player.playbackState == Player.STATE_READY) }
     var playing by remember(player) { mutableStateOf(player.isPlaying) }
     var pausedOrEnded by remember { mutableStateOf(!player.playWhenReady || player.playbackState == Player.STATE_ENDED) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -119,10 +122,11 @@ internal fun PlayerScreen(
     var boosting by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableIntStateOf(memory.preference(currentKey).resizeMode) }
     var scrubbing by remember { mutableStateOf(false) }
-    LaunchedEffect(preview, lifecycleOwner, miniMode, duration > 0, errorCode) {
+    // Thumbnail decoding should not compete with the first frame of a newly opened video.
+    LaunchedEffect(preview, lifecycleOwner, miniMode, duration > 0, prepared, playerErrorCode) {
         val repository = preview ?: return@LaunchedEffect
         repository.setActive(false)
-        if (miniMode || errorCode != null) return@LaunchedEffect
+        if (miniMode || !prepared || playerErrorCode != null) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             repository.setActive(true)
             if (duration > 0) repository.warm(duration, player.currentPosition)
@@ -145,7 +149,8 @@ internal fun PlayerScreen(
                 duration = player.duration.coerceAtLeast(0L)
                 if (!scrubbing) position = player.currentPosition
                 playing = player.isPlaying
-                errorCode = player.playerError?.errorCode
+                playerErrorCode = player.playerError?.errorCode
+                if (player.playbackState == Player.STATE_READY) prepared = true
                 pausedOrEnded = !player.playWhenReady || player.playbackState == Player.STATE_ENDED
             }
             override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
