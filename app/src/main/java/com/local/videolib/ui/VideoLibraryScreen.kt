@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -116,6 +117,7 @@ internal fun rememberLibraryPagerState(controller: LibraryViewModel): PagerState
 @Composable
 fun VideoLibraryScreen() {
     val context = LocalContext.current
+    val playerHost = LocalActivity.current ?: context
 
     val repository = remember { VideoRepository.getInstance(context.applicationContext) }
 
@@ -233,8 +235,12 @@ fun VideoLibraryScreen() {
         }
     }
 
-    LaunchedEffect(folder?.id) {
-        if (folder != null) folderVideosScroll.reset()
+    // Re-entering the same folder after playback must retain its saved list/grid position.
+    var scrollFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(folder?.id, controller.loading) {
+        if (controller.loading) return@LaunchedEffect
+        if (folder != null && folder.id != scrollFolderId) folderVideosScroll.reset()
+        scrollFolderId = folder?.id
     }
 
     // 从播放器返回时刷新"继续播放"进度条
@@ -415,7 +421,7 @@ fun VideoLibraryScreen() {
                                 header = contentHeader,
                                 manageAccess = manageAccess,
                                 modifier = paneModifier,
-                                onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
+                                onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(playerHost, item) },
                                 onLongPress = controller::toggle,
                             )
                         } else {
@@ -473,7 +479,7 @@ fun VideoLibraryScreen() {
                                         header = contentHeader,
                                         manageAccess = manageAccess,
                                         modifier = contentModifier,
-                                        onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(context, item) },
+                                        onOpen = { item -> if (selecting) controller.toggle(item) else PlayerActivity.start(playerHost, item) },
                                         onLongPress = controller::toggle,
                                     )
                                 }

@@ -30,6 +30,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
@@ -39,6 +40,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Only our immutable media notification may request a library playback resume. -->
+        <activity-alias
+            android:name=".player.ResumeLibraryPlayback"
+            android:targetActivity=".MainActivity"
+            android:exported="false" />
 
         <activity
             android:name=".ui.TrashActivity"
@@ -89,6 +96,7 @@
 
         <activity
             android:name=".player.PlayerActivity"
+            android:taskAffinity="${applicationId}.externalPlayer"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="false"

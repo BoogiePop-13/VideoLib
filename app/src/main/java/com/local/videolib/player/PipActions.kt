@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.media3.common.Player
+import java.lang.ref.WeakReference
 
 /**
  * 小窗（画中画）里的三个系统按钮。
@@ -31,24 +33,29 @@ internal object PipActions {
     const val ACTION_TOGGLE = "com.local.videolib.pip.TOGGLE"
     const val ACTION_FORWARD = "com.local.videolib.pip.FORWARD"
 
-    var onRewind: (() -> Unit)? = null
-    var onTogglePlay: (() -> Unit)? = null
-    var onForward: (() -> Unit)? = null
+    private var active = WeakReference<Player>(null)
 
-    fun clear() {
-        onRewind = null
-        onTogglePlay = null
-        onForward = null
+    fun bind(player: Player) {
+        active = WeakReference(player)
+    }
+
+    fun unbind(player: Player?) {
+        if (active.get() === player) active.clear()
+    }
+
+    fun dispatch(action: String?) {
+        val player = active.get() ?: return
+        when (action) {
+            ACTION_REWIND -> player.seekBack()
+            ACTION_TOGGLE -> if (player.isPlaying) player.pause() else player.resumeVideo()
+            ACTION_FORWARD -> player.seekForward()
+        }
     }
 }
 
 class PipActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            PipActions.ACTION_REWIND -> PipActions.onRewind?.invoke()
-            PipActions.ACTION_TOGGLE -> PipActions.onTogglePlay?.invoke()
-            PipActions.ACTION_FORWARD -> PipActions.onForward?.invoke()
-        }
+        PipActions.dispatch(intent.action)
     }
 }
 

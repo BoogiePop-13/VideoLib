@@ -12,9 +12,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.util.Rational
+import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -22,7 +24,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -41,15 +45,41 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.local.videolib.MainActivity
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.data.VideoItem
 import com.local.videolib.ui.theme.VideoLibTheme
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private const val EXTRA_URI = "extra_uri"
+private const val EXTRA_ID = "extra_id"
+private const val EXTRA_TITLE = "extra_title"
+private const val EXTRA_EXTERNAL = "extra_external"
+private const val STATE_PLAYER = "player_request"
+
+/** Only one screen draws in the activity. Preserve the library state across playback. */
+@Composable
+internal fun PlaybackPages(
+    playing: Boolean,
+    library: @Composable () -> Unit,
+    player: @Composable () -> Unit,
+) {
+    val pages = rememberSaveableStateHolder()
+    if (playing) player() else pages.SaveableStateProvider("library") { library() }
+}
+
+/** In-app playback shares the library window. The private activity hosts external playback. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class PlayerActivity : ComponentActivity() {
+abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompatActivity() {
+    private var request by mutableStateOf<Intent?>(null)
+    private var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var originalBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    private var subtitleJob: Job? = null
+
+    @Composable
+    protected open fun LibraryContent() = Unit
 
     private var player by mutableStateOf<MediaController?>(null)
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -75,8 +105,6 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private val pipEntry = PlayerPipEntry(this)
-    private var pipMode by mutableStateOf(false)
-    private var pipEntryPending = false
     private var lastPipActionsPlaying: Boolean? = null
 
     private val playbackWindow by lazy { PlaybackWindow(window) }
@@ -105,97 +133,118 @@ class PlayerActivity : ComponentActivity() {
         pickingSubtitle = savedInstanceState?.getBoolean("picking_subtitle") ?: false
         resumeAfterSubtitlePicker = savedInstanceState?.getBoolean("resume_after_subtitle") ?: false
         subtitlePickerKey = savedInstanceState?.getString("subtitle_picker_key").orEmpty()
-        if (intent.getStringExtra(EXTRA_URI) == null && intent.action != PlaybackService.ACTION_RESUME) {
-            finish()
-            return
-        }
         prefs = PrefsStore(applicationContext)
-        seekPreviewEnabled = prefs.seekPreviewEnabled
-        fineScrubbingEnabled = prefs.fineScrubbingEnabled
-        pendingOpen = intent.takeIf { it.hasExtra(EXTRA_URI) }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = leavePlayer()
-        })
-
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        updatePlayerStatusBar()
-
-        PipActions.onRewind = {
-            player?.seekBack()
+        val initial = if (hasLibrary) {
+            enableEdgeToEdge()
+            // The launcher is exported. Never treat its extras as a trusted video request.
+            if (savedInstanceState == null) resumeRequest(intent)
+            else savedInstanceState.getParcelable(STATE_PLAYER, Intent::class.java)
+        } else {
+            intent.takeIf { it.hasExtra(EXTRA_URI) || it.action == PlaybackService.ACTION_RESUME }
+                ?: run { finish(); return }
         }
-        PipActions.onForward = {
-            player?.seekForward()
-        }
-        PipActions.onTogglePlay = {
-            player?.let { if (it.isPlaying) it.pause() else it.resumeVideo() }
-        }
+        if (initial != null) openPlayer(initial)
 
         setContent {
             VideoLibTheme {
-                val controller = player
-                if (controller == null) {
-                    Box(Modifier.fillMaxSize().background(Color.Black))
-                } else {
-                    key(mediaKey) {
-                        PlayerScreen(
-                            player = controller,
-                            initialSpeed = controller.playbackParameters.speed,
-                            longPressSpeedEnabled = longPressSpeedEnabled,
-                            seekPreviewEnabled = seekPreviewEnabled,
-                            fineScrubbingEnabled = fineScrubbingEnabled,
-                            onControlsVisibilityChanged = ::onPlayerControlsVisibilityChanged,
-                            onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
-                            onRotate = { rotate() },
-                            onExit = ::leavePlayer,
-                            miniMode = pipMode,
-                            onEnterPip = { enterPipMode(manual = true) },
-                            onAudioOnly = { enterAudioMode() },
-                            subtitleImporting = subtitleImporting,
-                            onImportSubtitle = { pickSubtitle() },
-                            onSubtitleDelay = { delay, result ->
-                                sendCommand(PlaybackService.COMMAND_SUBTITLE_DELAY, Bundle().apply {
-                                    putString(PlaybackService.ARG_MEDIA_KEY, controller.currentMediaItem?.mediaId)
-                                    putInt(PlaybackService.ARG_SUBTITLE_DELAY, delay)
-                                }) { code ->
-                                    result(code == SessionResult.RESULT_SUCCESS)
-                                    if (code != SessionResult.RESULT_SUCCESS) Toast.makeText(this@PlayerActivity, "字幕延迟调整失败，请重试", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                        )
-                    }
-                }
+                PlaybackPages(
+                    playing = request != null,
+                    library = { if (hasLibrary) LibraryContent() },
+                    player = {
+                        BackHandler(onBack = ::leavePlayer)
+                        PlaybackContent()
+                    },
+                )
             }
         }
-        // The UI connects to the service-owned player, preserving background playback.
-        // https://developer.android.com/media/media3/session/connect-to-media-app
+    }
+
+    @Composable
+    private fun PlaybackContent() {
+        val controller = player
+        if (controller == null) {
+            Box(Modifier.fillMaxSize().background(Color.Black))
+        } else {
+            key(mediaKey) {
+                PlayerScreen(
+                    player = controller,
+                    initialSpeed = controller.playbackParameters.speed,
+                    longPressSpeedEnabled = longPressSpeedEnabled,
+                    seekPreviewEnabled = seekPreviewEnabled,
+                    fineScrubbingEnabled = fineScrubbingEnabled,
+                    onControlsVisibilityChanged = ::onPlayerControlsVisibilityChanged,
+                    onSpeedChanged = { PlaybackMemoryStore(applicationContext).saveSpeed(mediaKey, it) },
+                    onRotate = { rotate() },
+                    onExit = ::leavePlayer,
+                    miniMode = pipEntry.miniMode,
+                    onEnterPip = ::enterPipMode,
+                    onAudioOnly = { enterAudioMode() },
+                    subtitleImporting = subtitleImporting,
+                    onImportSubtitle = { pickSubtitle() },
+                    onSubtitleDelay = { delay, result ->
+                        sendCommand(PlaybackService.COMMAND_SUBTITLE_DELAY, Bundle().apply {
+                            putString(PlaybackService.ARG_MEDIA_KEY, controller.currentMediaItem?.mediaId)
+                            putInt(PlaybackService.ARG_SUBTITLE_DELAY, delay)
+                        }) { code ->
+                            result(code == SessionResult.RESULT_SUCCESS)
+                            if (code != SessionResult.RESULT_SUCCESS) Toast.makeText(this@PlaybackHostActivity, "字幕延迟调整失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun resumeRequest(source: Intent): Intent? =
+        if (PlaybackReturn.isLibraryResume(this, source)) Intent(PlaybackService.ACTION_RESUME) else null
+
+    internal fun openPlayer(next: Intent) {
+        if (isFinishing || isDestroyed) return
+        val opening = request == null
+        request = next
+        pendingOpen = next.takeIf { it.hasExtra(EXTRA_URI) }
+        if (!opening) {
+            if (activityVisible) openPendingOrResume()
+            return
+        }
+        pipEntry.onModeChanged(isInPictureInPictureMode)
+        originalOrientation = requestedOrientation
+        originalBrightness = window.attributes.screenBrightness
+        exitReason = PlaybackExitReason.HOME
+        refreshPlaybackPreferences()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        updatePlayerStatusBar()
+
+        // Media3 stays in the service while this window switches between the library and playback.
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val future = MediaController.Builder(this, token).buildAsync()
         controllerFuture = future
         future.addListener({
-            if (!isDestroyed) {
+            if (!isDestroyed && !isFinishing && controllerFuture === future) {
                 runCatching { future.get() }.onSuccess { controller ->
                     player = controller
                     mediaKey = controller.currentMediaItem?.mediaId.orEmpty()
                     controller.addListener(playerListener)
+                    if (isInPictureInPictureMode) PipActions.bind(controller)
                     updateScreenTimeout()
                     if (activityVisible) openPendingOrResume()
                     if (activityVisible) resumeAfterSubtitlePicker()
                 }.onFailure {
                     Toast.makeText(this, "无法连接播放器，请重新打开视频", Toast.LENGTH_LONG).show()
-                    finish()
+                    leavePlayer()
                 }
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun onPlayerControlsVisibilityChanged(visible: Boolean) {
-        if (playerControlsVisible == visible) return
+        if (request == null || playerControlsVisible == visible) return
         playerControlsVisible = visible
         updatePlayerStatusBar()
     }
 
     private fun updatePlayerStatusBar() {
-        if (isFinishing || isDestroyed || isInPictureInPictureMode) return
+        if (request == null || isFinishing || isDestroyed || isInPictureInPictureMode) return
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             isAppearanceLightStatusBars = false
@@ -212,15 +261,18 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (activityVisible) updatePlayerStatusBar()
+        if (request == null && hasLibrary) enableEdgeToEdge()
+        else if (activityVisible) updatePlayerStatusBar()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        pipEntry.onModeChanged(false)
+        if (hasLibrary) {
+            resumeRequest(intent)?.let { if (request == null) openPlayer(it) }
+            return
+        }
         setIntent(intent)
-        pendingOpen = intent.takeIf { it.hasExtra(EXTRA_URI) }
-        if (activityVisible) openPendingOrResume()
+        openPlayer(intent)
     }
 
     private fun openPendingOrResume() {
@@ -243,24 +295,25 @@ class PlayerActivity : ComponentActivity() {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 } catch (_: Exception) {
                     Toast.makeText(this, "无法保留视频读取权限，请从原应用重新打开", Toast.LENGTH_LONG).show()
-                    finish(); return
+                    leavePlayer(); return
                 }
             }
             sendCommand(PlaybackService.COMMAND_OPEN, Bundle().apply {
                 putString(PlaybackService.ARG_URI, request.getStringExtra(EXTRA_URI))
                 putLong(PlaybackService.ARG_ID, id)
                 putBoolean(PlaybackService.ARG_EXTERNAL, external)
+                putBoolean(PlaybackService.ARG_LIBRARY_WINDOW, hasLibrary)
                 putString(PlaybackService.ARG_TITLE, request.getStringExtra(EXTRA_TITLE))
             }) { result ->
                 if (serial != openRequestSerial) return@sendCommand
                 if (result != SessionResult.RESULT_SUCCESS) {
                     Toast.makeText(this, "无法打开视频，请检查文件及读取权限", Toast.LENGTH_LONG).show()
-                    finish()
+                    leavePlayer()
                 }
             }
         } else {
             sendVisibility(true) {
-                if (player?.currentMediaItem == null) finish()
+                if (player?.currentMediaItem == null) leavePlayer()
             }
         }
     }
@@ -269,7 +322,7 @@ class PlayerActivity : ComponentActivity() {
         val controller = player ?: return
         val future = controller.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
         future.addListener({
-            if (!isDestroyed) {
+            if (!isDestroyed && player === controller) {
                 onResult(runCatching { future.get().resultCode }.getOrDefault(SessionError.ERROR_UNKNOWN))
             }
         }, ContextCompat.getMainExecutor(this))
@@ -286,9 +339,22 @@ class PlayerActivity : ComponentActivity() {
         }, onResult)
     }
 
-    private fun leavePlayer() {
+    internal fun leavePlayer() {
+        if (request == null) return
         exitReason = PlaybackExitReason.RETURN
-        finish()
+        if (!hasLibrary) {
+            finish()
+            return
+        }
+        if (activityVisible) sendVisibility(false, exitReason)
+        disconnectPlayer()
+        requestedOrientation = originalOrientation
+        window.attributes = window.attributes.apply { screenBrightness = originalBrightness }
+        enableEdgeToEdge()
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            show(WindowInsetsCompat.Type.statusBars())
+        }
     }
 
     private fun enterAudioMode() {
@@ -314,18 +380,21 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isInPictureInPictureMode) {
-            pipEntryPending = false
-            pipEntry.onModeChanged(false)
-        }
+        if (request == null) return
+        if (!isInPictureInPictureMode) pipEntry.onModeChanged(false)
         updatePlayerStatusBar()
-        longPressSpeedEnabled = prefs.longPressSpeedEnabled
-        seekPreviewEnabled = prefs.seekPreviewEnabled
-        fineScrubbingEnabled = prefs.fineScrubbingEnabled
+        refreshPlaybackPreferences()
         resumeAfterSubtitlePicker()
     }
 
+    private fun refreshPlaybackPreferences() {
+        longPressSpeedEnabled = prefs.longPressSpeedEnabled
+        seekPreviewEnabled = prefs.seekPreviewEnabled
+        fineScrubbingEnabled = prefs.fineScrubbingEnabled
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
+        if (hasLibrary) request?.let { outState.putParcelable(STATE_PLAYER, it) }
         outState.putBoolean("picking_subtitle", pickingSubtitle)
         outState.putBoolean("resume_after_subtitle", resumeAfterSubtitlePicker)
         outState.putString("subtitle_picker_key", subtitlePickerKey)
@@ -354,13 +423,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun importSubtitle(uri: Uri, expectedKey: String) {
-        lifecycleScope.launch {
+        subtitleJob = lifecycleScope.launch {
             subtitleImporting = true
             try {
                 val subtitle = SubtitleImporter.import(applicationContext, uri)
                 if (player?.currentMediaItem?.mediaId != expectedKey) {
                     SubtitleImporter.file(applicationContext, subtitle.fileName)?.delete()
-                    Toast.makeText(this@PlayerActivity, "当前视频已变化，请重新选择字幕", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlaybackHostActivity, "当前视频已变化，请重新选择字幕", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 sendCommand(PlaybackService.COMMAND_ATTACH_SUBTITLE, Bundle().apply {
@@ -370,18 +439,18 @@ class PlayerActivity : ComponentActivity() {
                     putString(PlaybackService.ARG_SUBTITLE_LABEL, subtitle.label)
                 }) { code ->
                     if (code != SessionResult.RESULT_SUCCESS) SubtitleImporter.file(applicationContext, subtitle.fileName)?.delete()
-                    Toast.makeText(this@PlayerActivity, if (code == SessionResult.RESULT_SUCCESS) "字幕已导入" else "字幕导入失败，请重试", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlaybackHostActivity, if (code == SessionResult.RESULT_SUCCESS) "字幕已导入" else "字幕导入失败，请重试", Toast.LENGTH_SHORT).show()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) {
-                Toast.makeText(this@PlayerActivity, if (error is IllegalArgumentException) error.message ?: "字幕格式无法识别" else "无法读取字幕，请检查文件后重试", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@PlaybackHostActivity, if (error is IllegalArgumentException) error.message ?: "字幕格式无法识别" else "无法读取字幕，请检查文件后重试", Toast.LENGTH_LONG).show()
             } finally { subtitleImporting = false }
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (pickingSubtitle) return
+        if (request == null || pickingSubtitle) return
         if (isFinishing || exitReason == PlaybackExitReason.RETURN) return
         exitReason = PlaybackExitReason.HOME
         val reason = PlaybackPolicy.resolveExitReason(exitReason, getSystemService(PowerManager::class.java).isInteractive)
@@ -391,7 +460,7 @@ class PlayerActivity : ComponentActivity() {
                 p.playWhenReady && p.playbackState != Player.STATE_ENDED,
                 prefs.backgroundPlaybackOptions, reason, audioOnlyRequested, prefs.autoPipEnabled,
             ) == BackgroundAction.PICTURE_IN_PICTURE
-        ) enterPipMode(manual = false)
+        ) enterPipMode()
     }
 
     /** Parameters shared by manual entry and automatic entry on leaving for Home. */
@@ -421,23 +490,19 @@ class PlayerActivity : ComponentActivity() {
         }.onSuccess { lastPipActionsPlaying = playing }
     }
 
-    private fun enterPipMode(manual: Boolean) {
-        if (isInPictureInPictureMode || pipEntryPending || isFinishing || isDestroyed) return
+    private fun enterPipMode() {
+        if (pipEntry.miniMode || isInPictureInPictureMode || isFinishing || isDestroyed) return
         val p = player ?: return
         val playing = p.isPlaying
         val params = pipEntryParams(playing)
-        pipEntryPending = true
         lastPipActionsPlaying = playing
-        val entered = pipEntry.enter(params, manual)
-        if (!entered) {
-            pipEntryPending = false
-            lastPipActionsPlaying = null
-        }
+        if (pipEntry.enter(params)) PipActions.bind(p)
+        else lastPipActionsPlaying = null
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
         super.onPictureInPictureUiStateChanged(pipState)
-        if (pipState.isTransitioningToPip) pipEntry.onTransitionToPip()
+        if (request != null && pipState.isTransitioningToPip) pipEntry.onModeChanged(true)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -445,10 +510,13 @@ class PlayerActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        pipEntryPending = false
-        pipMode = isInPictureInPictureMode
+        if (request == null) return
         pipEntry.onModeChanged(isInPictureInPictureMode)
-        if (isInPictureInPictureMode) updatePipActions() else {
+        if (isInPictureInPictureMode) {
+            player?.let(PipActions::bind)
+            updatePipActions()
+        } else {
+            PipActions.unbind(player)
             lastPipActionsPlaying = null
             updatePlayerStatusBar()
         }
@@ -467,27 +535,44 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         activityVisible = false
+        if (request == null) return
         playbackWindow.clear()
         val reason = PlaybackPolicy.resolveExitReason(exitReason, getSystemService(PowerManager::class.java).isInteractive)
         sendVisibility(false, reason)
     }
 
-    override fun onDestroy() {
+    private fun disconnectPlayer() {
+        if (request == null) return
+        request = null
+        pendingOpen = null
+        openRequestSerial++
+        subtitleJob?.cancel()
+        subtitleJob = null
+        subtitleImporting = false
+        pickingSubtitle = false
+        resumeAfterSubtitlePicker = false
+        subtitlePickerKey = ""
+        pipEntry.onModeChanged(false)
+        lastPipActionsPlaying = null
+        playerControlsVisible = false
+        audioOnlyRequested = false
+        mediaKey = ""
         playbackWindow.clear()
-        PipActions.clear()
+        PipActions.unbind(player)
         player?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         player = null
-        super.onDestroy()
     }
 
-    companion object {
-        private const val EXTRA_URI = "extra_uri"
-        private const val EXTRA_ID = "extra_id"
-        private const val EXTRA_TITLE = "extra_title"
-        private const val EXTRA_EXTERNAL = "extra_external"
+    override fun onDestroy() {
+        disconnectPlayer()
+        super.onDestroy()
+    }
+}
 
+class PlayerActivity : PlaybackHostActivity(hasLibrary = false) {
+    companion object {
         internal fun externalIntent(context: Context, uri: Uri, title: String): Intent =
             Intent(context, PlayerActivity::class.java)
                 .setDataAndType(uri, "video/*")
@@ -502,12 +587,12 @@ class PlayerActivity : ComponentActivity() {
                 SamsungVideoPlayer.open(context, item.uri, item.mimeType)
                 return
             }
-            context.startActivity(
-                Intent(context, PlayerActivity::class.java)
-                    .putExtra(EXTRA_URI, item.uri.toString())
-                    .putExtra(EXTRA_ID, item.id)
-                    .putExtra(EXTRA_TITLE, item.name),
-            )
+            val request = Intent(context, PlayerActivity::class.java)
+                .putExtra(EXTRA_URI, item.uri.toString())
+                .putExtra(EXTRA_ID, item.id)
+                .putExtra(EXTRA_TITLE, item.name)
+            if (context is MainActivity) context.openPlayer(request)
+            else context.startActivity(request)
         }
     }
 }

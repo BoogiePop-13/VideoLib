@@ -135,13 +135,8 @@ class PlaybackService : MediaSessionService() {
                 if (!playWhenReady) persistPosition()
             }
         })
-        val returnToPlayer = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, PlayerActivity::class.java).setAction(ACTION_RESUME),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         session = MediaSession.Builder(this, player)
-            .setSessionActivity(returnToPlayer)
+            .setSessionActivity(resumeIntent(libraryWindow = false))
             .setMediaButtonPreferences(PlaybackNotification.buttons())
             .setCallback(SessionCallback())
             .build()
@@ -217,6 +212,13 @@ class PlaybackService : MediaSessionService() {
         return SessionResult.RESULT_SUCCESS
     }
 
+    private fun resumeIntent(libraryWindow: Boolean): PendingIntent {
+        val intent = PlaybackReturn.intent(this, libraryWindow)
+        return PendingIntent.getActivity(
+            this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun openVideo(args: Bundle): Int {
         val uri = args.getString(ARG_URI)?.let(Uri::parse)
             ?: return SessionError.ERROR_BAD_VALUE
@@ -225,6 +227,7 @@ class PlaybackService : MediaSessionService() {
         if (!external && uri.authority != "media") return SessionError.ERROR_BAD_VALUE
         val id = args.getLong(ARG_ID, -1L)
         if (!external && id < 0) return SessionError.ERROR_BAD_VALUE
+        session?.setSessionActivity(resumeIntent(args.getBoolean(ARG_LIBRARY_WINDOW) && !external))
         val key = if (external) ExternalVideoPolicy.mediaKey(uri.toString()) else uri.toString()
         persistPosition()
         visible = true
@@ -428,6 +431,7 @@ class PlaybackService : MediaSessionService() {
         internal const val ARG_URI = "uri"
         internal const val ARG_ID = "id"
         internal const val ARG_EXTERNAL = "external"
+        internal const val ARG_LIBRARY_WINDOW = "library_window"
         internal const val ARG_TITLE = "title"
         internal const val ARG_VISIBLE = "visible"
         internal const val ARG_EXIT_REASON = "exit_reason"
