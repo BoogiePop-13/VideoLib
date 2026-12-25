@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
+    android:paddingTop="4dp">
+
+    <!-- The line drawable insets by half its stroke on both edges. -->
+    <View
+        android:id="@+id/sort_group_divider"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:background="@drawable/folder_sort_divider"
+        android:importantForAccessibility="no" />
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/sort_group_by_date"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
+        android:background="@null"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:text="@string/settings_sort_group_date"
+        android:textAppearance="?android:attr/textAppearanceListItem" />
+</LinearLayout>

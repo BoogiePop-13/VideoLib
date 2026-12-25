@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -73,6 +74,8 @@ private const val PreferenceDialogTag = "androidx.preference.PreferenceFragment.
 internal class SettingsGlassState {
     var pillFraction by mutableFloatStateOf(0f)
     var backBounds by mutableStateOf(Rect.Zero)
+    var hasExpandedCover = false
+    var coverExpansion by mutableFloatStateOf(0f)
 }
 
 /** Native preferences share an activity-level edge overlay and retain native nested scrolling. */
@@ -221,7 +224,12 @@ internal fun OneUiSettingsOverlay(
     Box(Modifier.fillMaxSize()
         .onGloballyPositioned { origin = it.positionInWindow() }) {
         if (top > 0.dp) {
-            SettingsEdgeFog(canvas, true, Modifier.align(Alignment.TopCenter).fillMaxWidth().height(top))
+            val cover = state.coverExpansion
+            SettingsEdgeFog(
+                lerp(canvas, Color.Black, cover), true,
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(top),
+                strength = 1f - 0.5f * cover,
+            )
         }
         if (bottom > 0.dp) {
             SettingsEdgeFog(canvas, false, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottom))
@@ -243,15 +251,15 @@ internal fun OneUiSettingsOverlay(
 }
 
 @Composable
-private fun SettingsEdgeFog(canvas: Color, top: Boolean, modifier: Modifier = Modifier) {
-    val brush = androidx.compose.runtime.remember(canvas, top) {
+private fun SettingsEdgeFog(canvas: Color, top: Boolean, modifier: Modifier = Modifier, strength: Float = 1f) {
+    val brush = androidx.compose.runtime.remember(canvas, top, strength) {
         if (top) Brush.verticalGradient(
-            0f to canvas.copy(alpha = 0.94f),
-            (1f / 6f) to canvas.copy(alpha = 0.84f),
-            (2f / 6f) to canvas.copy(alpha = 0.74f),
-            0.5f to canvas.copy(alpha = 0.64f),
-            (4f / 6f) to canvas.copy(alpha = 0.44f),
-            (5f / 6f) to canvas.copy(alpha = 0.24f),
+            0f to canvas.copy(alpha = 0.94f * strength),
+            (1f / 6f) to canvas.copy(alpha = 0.84f * strength),
+            (2f / 6f) to canvas.copy(alpha = 0.74f * strength),
+            0.5f to canvas.copy(alpha = 0.64f * strength),
+            (4f / 6f) to canvas.copy(alpha = 0.44f * strength),
+            (5f / 6f) to canvas.copy(alpha = 0.24f * strength),
             1f to canvas.copy(alpha = 0f),
         ) else Brush.verticalGradient(
             0f to canvas.copy(alpha = 0f),

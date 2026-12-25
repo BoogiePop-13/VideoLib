@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
@@ -58,6 +59,7 @@ import com.local.videolib.ui.theme.oneUiSettingsTheme
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import dev.oneuiproject.oneui.layout.ToolbarLayout
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 /** The approved settings app bar hosts Compose content through native nested-scroll interop. */
@@ -76,8 +78,10 @@ internal fun OneUiCollapsingPage(
     allowActionShadowOverflow: Boolean = false,
     savedExpansion: MutableState<Boolean>? = null,
     titleOpacity: () -> Float = { 1f },
+    hasExpandedCover: Boolean = false,
+    pinToolbarToTop: Boolean = false,
     actions: @Composable (headerOverlap: () -> Float) -> Unit,
-    content: @Composable (headerHeight: IntState) -> Unit,
+    content: @Composable (headerHeight: IntState, coverExpansion: () -> Float) -> Unit,
 ) {
     val composition = rememberCompositionContext()
     val currentContent by rememberUpdatedState(content)
@@ -89,23 +93,30 @@ internal fun OneUiCollapsingPage(
     val canvas = MaterialTheme.colorScheme.surface
     val currentEdgeColor by rememberUpdatedState(edgeColor)
     val accent = MaterialTheme.colorScheme.primary
-    key(accent, canvas, allowActionShadowOverflow) {
+    key(accent, canvas, allowActionShadowOverflow, pinToolbarToTop) {
         AndroidView(
             factory = { context ->
-                OneUiCollapsingPageView(context, allowActionShadowOverflow).apply {
+                OneUiCollapsingPageView(context, allowActionShadowOverflow, pinToolbarToTop).apply {
                     scrollPosition = { currentScrollOffset() }
                     setCompositions(composition,
                         body = {
                             // https://developer.android.com/develop/ui/compose/touch-input/scroll/nested-scroll-modifiers
                             val interop = rememberNestedScrollInteropConnection()
+                            val coverExpansion = remember(glass) { { glass.coverExpansion } }
                             Box(Modifier.fillMaxSize().nestedScroll(interop)) {
-                                currentContent(headerHeightPx)
+                                currentContent(headerHeightPx, coverExpansion)
                             }
                         },
                         overlay = {
                             Box(Modifier.fillMaxSize()) {
                                 OneUiSettingsOverlay(currentEdgeColor, glass, currentHaze)
-                                OneUiPageScrollbar(currentScrollState, headerHeightPx, onDrag = currentScrollbarDrag)
+                                OneUiPageScrollbar(
+                                    currentScrollState,
+                                    headerHeightPx,
+                                    onGrab = ::beginScrollbarDrag,
+                                    beforeSeek = ::collapseBeforeScrollbarSeek,
+                                    onDrag = currentScrollbarDrag,
+                                )
                             }
                         },
                         actions = { currentActions(remember(glass) { { glass.pillFraction } }) },
@@ -113,7 +124,7 @@ internal fun OneUiCollapsingPage(
                 }
             },
             update = { host ->
-                host.update(title, subtitle, pageKey, onBack, savedExpansion)
+                host.update(title, subtitle, pageKey, onBack, savedExpansion, hasExpandedCover)
                 host.setTitleOpacity(titleOpacity())
             },
             onRelease = { host -> host.close() },
@@ -157,6 +168,7 @@ internal fun OneUiEmptyContent(modifier: Modifier = Modifier, content: @Composab
 internal class OneUiCollapsingPageView(
     context: Context,
     allowActionShadowOverflow: Boolean = false,
+    pinToolbarToTop: Boolean = false,
 ) : FrameLayout(context), AutoCloseable {
     private val themed = ContextThemeWrapper(context, context.oneUiSettingsTheme())
     val root = LayoutInflater.from(themed).inflate(R.layout.activity_oneui_settings, this, false) as ToolbarLayout
@@ -169,6 +181,8 @@ internal class OneUiCollapsingPageView(
         },
     )
     var scrollPosition: () -> Int = { 0 }
+    private val remainingHeaderHeight = mutableIntStateOf(0)
+    private var scrollbarCollapseRequested = false
     private var pageKey: Any? = null
     private var backAction: (() -> Unit)? = null
     private var savedExpansion: MutableState<Boolean>? = null
@@ -183,7 +197,7 @@ internal class OneUiCollapsingPageView(
         root.setTitle(" ")
         root.setSubtitle(" ")
         root.showNavigationButtonAsBack = true
-        layout = OneUiSettingsLayout(root)
+        layout = OneUiSettingsLayout(root, pinToolbarToTop)
         root.findViewById<FrameLayout>(R.id.settings_container).addView(body,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val density = resources.displayMetrics.density
@@ -204,15 +218,35 @@ internal class OneUiCollapsingPageView(
         binding = layout.attachContent(body, glass, (16 * density).roundToInt(),
             scrollOffset = { scrollPosition() },
             onHeaderBottomChanged = { height ->
+                val bar = root.appBarLayout
+                val range = bar.totalScrollRange
+                remainingHeaderHeight.intValue = (range + bar.top).coerceAtLeast(0)
                 if (headerHeightPx.intValue != height) {
-                    val bar = root.appBarLayout
-                    val range = bar.totalScrollRange
                     if (range > 0) savedExpansion?.value = -bar.top < range / 2f
                     headerHeightPx.intValue = height
                     body.requestLayout()
                 }
             },
         )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        layout.updateExpandedHeight()
+    }
+
+    fun beginScrollbarDrag() {
+        scrollbarCollapseRequested = false
+    }
+
+    suspend fun collapseBeforeScrollbarSeek() {
+        if (remainingHeaderHeight.intValue == 0) return
+        if (!scrollbarCollapseRequested) {
+            scrollbarCollapseRequested = true
+            root.setExpanded(false, true)
+        }
+        // A direct list seek bypasses nested scrolling. Wait for the native animation to free its space.
+        snapshotFlow { remainingHeaderHeight.intValue }.first { it == 0 }
     }
 
     fun setCompositions(
@@ -234,13 +268,19 @@ internal class OneUiCollapsingPageView(
         pageKey: Any,
         onBack: (() -> Unit)?,
         savedExpansion: MutableState<Boolean>? = null,
+        hasExpandedCover: Boolean = false,
     ) {
+        val expansionStateChanged = this.savedExpansion !== savedExpansion
         this.savedExpansion = savedExpansion
+        val coverChanged = glass.hasExpandedCover != hasExpandedCover
+        glass.hasExpandedCover = hasExpandedCover
         val titleChanged = root.collapsedTitle?.toString() != title
         val subtitleChanged = root.collapsedSubtitle?.toString() != subtitle
-        if (titleChanged) root.setTitle(title)
-        if (subtitleChanged) root.setSubtitle(subtitle)
-        if (titleChanged || subtitleChanged) {
+        if (titleChanged) root.collapsedTitle = title
+        if (subtitleChanged) root.collapsedSubtitle = subtitle
+        root.expandedTitle = if (hasExpandedCover) "" else title
+        root.expandedSubtitle = if (hasExpandedCover) "" else subtitle
+        if (titleChanged || subtitleChanged || coverChanged) {
             titleLabels = root.appBarLayout.descendants.filterIsInstance<TextView>()
                 .filter { it.text.toString() == title || it.text.toString() == subtitle }
                 .toList()
@@ -249,7 +289,7 @@ internal class OneUiCollapsingPageView(
             backAction = onBack
             layout.setBackAction(onBack)
         }
-        if (this.pageKey != pageKey) {
+        if (this.pageKey != pageKey || expansionStateChanged) {
             this.pageKey = pageKey
             root.setExpanded(savedExpansion?.value ?: false, false)
         }
@@ -273,7 +313,7 @@ internal class OneUiCollapsingPageView(
 @Composable
 private fun OneUiCollapsingPagePreview() {
     VideoLibTheme {
-        OneUiCollapsingPage("视频", "12 个视频", "preview", { 0 }, null, rememberHazeState(), actions = {}) { header ->
+        OneUiCollapsingPage("视频", "12 个视频", "preview", { 0 }, null, rememberHazeState(), actions = {}) { header, _ ->
             Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                 OneUiHeaderSpacer(header)
                 Text("视频媒体库", color = MaterialTheme.colorScheme.onSurface)
@@ -287,7 +327,7 @@ private fun OneUiCollapsingPagePreview() {
 @Composable
 private fun OneUiEmptyContentPreview() {
     VideoLibTheme {
-        OneUiCollapsingPage("文件夹", "0 个文件夹", "preview-empty", { 0 }, null, rememberHazeState(), actions = {}) {
+        OneUiCollapsingPage("文件夹", "0 个文件夹", "preview-empty", { 0 }, null, rememberHazeState(), actions = {}) { _, _ ->
             OneUiEmptyContent(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                 Text("没有找到文件夹", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

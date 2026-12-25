@@ -3,4 +3,9 @@
     <string name="app_name">视频库</string>
     <string name="library_sort_action">排序</string>
     <string name="settings_sort_title">排序方式</string>
+    <string name="settings_sort_done">完成</string>
+    <string name="settings_sort_group_date">按日期分组</string>
+    <string name="library_date_unknown">日期未知</string>
+    <string name="library_date_this_year_format">%1$d月%2$d日</string>
+    <string name="library_date_other_year_format">%1$d年%2$d月%3$d日</string>
 </resources>

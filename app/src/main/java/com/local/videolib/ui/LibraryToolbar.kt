@@ -36,6 +36,7 @@ import com.local.videolib.ui.components.ContinuousRoundedShape
 import com.local.videolib.ui.components.GrayIconButton as IconButton
 import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
+import com.local.videolib.ui.components.LibraryMoreMenuWidth
 import com.local.videolib.ui.components.LibraryPillSurface
 import com.local.videolib.ui.components.LibrarySelectionTools
 import com.local.videolib.ui.components.glassAccent
@@ -52,8 +53,7 @@ private fun viewIconRes(mode: Int) = when (mode) {
 
 // 普通态排列三个按钮，左右各留 4dp 内边距。
 private val TopPillIconButton = 36.dp
-private val TopPillWidth = TopPillIconButton * 3 + 8.dp
-private val LibraryMoreMenuPadding = 22.dp
+private val LibraryMoreMenuPadding = 18.dp
 
 private enum class ToolbarPopup { More, Sort }
 
@@ -68,6 +68,7 @@ internal fun LibraryToolbar(
     onSearchToggle: () -> Unit,
     onSettings: () -> Unit,
     hazeState: HazeState,
+    inFolder: Boolean,
     headerOverlap: () -> Float,
 ) {
     var popup by remember { mutableStateOf<ToolbarPopup?>(null) }
@@ -75,7 +76,13 @@ internal fun LibraryToolbar(
     if (popup == ToolbarPopup.Sort) {
         val context = LocalContext.current
         DisposableEffect(context, controller) {
-            val dialog = createSortChoiceDialog(context, controller.sort, controller::updateSort)
+            val dialog = createSortChoiceDialog(
+                context,
+                controller.sort,
+                dateGrouping = controller.groupFolderVideosByDate.takeIf { inFolder },
+                onDateGroupingChanged = controller::setFolderDateGrouping,
+                onChosen = controller::updateSort,
+            )
             dialog.setOnDismissListener { popup = null }
             dialog.show()
             onDispose {
@@ -92,15 +99,14 @@ internal fun LibraryToolbar(
     val allSelected = if (edit.folderSelecting) {
         LibrarySelection.areAllSelected(edit.folderSelection, controller.filteredFolderIds)
     } else controller.allVideosSelected
-    val isHome = controller.currentFolder == null
     val materialOpacity = headerOverlap()
 
     // 只有操作按钮在药丸里；两种状态使用相同尺寸，切换编辑态时右上角不会跳动
     LibraryPillSurface(
         hazeState = hazeState,
-        modifier = Modifier.width(TopPillWidth).height(height),
+        modifier = Modifier.width(dimensionResource(R.dimen.library_top_tools_width)).height(height),
         shape = ContinuousRoundedShape(height / 2),
-        shadowElevation = if (isHome) 5.dp else 0.dp,
+        shadowElevation = if (inFolder) 0.dp else 5.dp,
         morphState = menuMorph, morphExpanded = menuOpen,
         opacity = materialOpacity,
     ) {
@@ -168,6 +174,7 @@ internal fun LibraryToolbar(
                         onDismissRequest = { if (popup == ToolbarPopup.More) popup = null },
                         hazeState = hazeState,
                         morphState = menuMorph,
+                        menuWidth = LibraryMoreMenuWidth,
                     ) {
                         LibraryDropdownMenuItem(
                             text = stringResource(R.string.library_sort_action),
@@ -193,7 +200,7 @@ internal fun LibraryToolbar(
                         }
                         LibraryDropdownMenuItem(
                             pillStyle = true,
-                            text = if (controller.showHidden) "不显示隐藏文件夹" else "显示隐藏文件夹",
+                            text = if (controller.showHidden) "不显示隐藏项" else "显示隐藏项",
                             horizontalPadding = LibraryMoreMenuPadding,
                             onClick = {
                                 controller.toggleShowHidden()

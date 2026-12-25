@@ -19,20 +19,20 @@ class OneUiPageScrollbarTest {
         assertNull(calculateScrollbarThumb(0, 2000, 800, 0f, 48f))
     }
 
-    @Test fun thumbSizeAndPositionFollowTheVisibleFraction() {
-        assertEquals(ScrollbarThumb(0f, 240f), calculateScrollbarThumb(0, 2000, 800, 600f, 48f))
-        assertEquals(ScrollbarThumb(180f, 240f), calculateScrollbarThumb(600, 2000, 800, 600f, 48f))
-        assertEquals(ScrollbarThumb(360f, 240f), calculateScrollbarThumb(1200, 2000, 800, 600f, 48f))
+    @Test fun thumbLengthIsFixedWhilePositionFollowsScrollProgress() {
+        assertEquals(ScrollbarThumb(0f, 116f), calculateScrollbarThumb(0, 2000, 800, 600f, 116f))
+        assertEquals(ScrollbarThumb(242f, 116f), calculateScrollbarThumb(600, 2000, 800, 600f, 116f))
+        assertEquals(ScrollbarThumb(484f, 116f), calculateScrollbarThumb(1200, 2000, 800, 600f, 116f))
     }
 
     @Test fun veryLongLibrariesKeepTheThumbVisibleAndInsideTheTrack() {
         assertEquals(ScrollbarThumb(552f, 48f), calculateScrollbarThumb(9999200, 10000000, 800, 600f, 48f))
-        assertEquals(ScrollbarThumb(0f, 20f), calculateScrollbarThumb(0, 10000000, 800, 20f, 48f))
+        assertEquals(ScrollbarThumb(1f, 19f), calculateScrollbarThumb(9999200, 10000000, 800, 20f, 48f))
     }
 
     @Test fun estimatedOffsetsAreClampedAtBothEnds() {
-        assertEquals(ScrollbarThumb(0f, 240f), calculateScrollbarThumb(-20, 2000, 800, 600f, 48f))
-        assertEquals(ScrollbarThumb(360f, 240f), calculateScrollbarThumb(1500, 2000, 800, 600f, 48f))
+        assertEquals(ScrollbarThumb(0f, 48f), calculateScrollbarThumb(-20, 2000, 800, 600f, 48f))
+        assertEquals(ScrollbarThumb(552f, 48f), calculateScrollbarThumb(1500, 2000, 800, 600f, 48f))
     }
 
     @Test fun dragKeepsTheInitialGrabPositionAndScalesWithThumbTravel() {

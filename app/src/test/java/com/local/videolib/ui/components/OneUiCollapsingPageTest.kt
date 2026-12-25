@@ -84,6 +84,65 @@ class OneUiCollapsingPageTest {
         assertEquals(false, host.root.viewTreeObserver.dispatchOnPreDraw())
     }
 
+    @Test fun reducedExpandedHeightPreservesTheCompactInset() {
+        val compactInset = host.headerHeightPx.intValue
+        host.root.setExpanded(true, false)
+        layoutWindow()
+        val shorterHeight = host.root.appBarLayout.height
+        assertTrue(host.headerHeightPx.intValue > compactInset)
+
+        host.root.appBarLayout.seslSetCustomHeightProportion(false, 0f)
+        layoutWindow()
+        assertEquals(host.root.appBarLayout.height * 0.85f, shorterHeight.toFloat(), 1f)
+        host.root.setExpanded(false, false)
+        layoutWindow()
+        assertEquals(compactInset, host.headerHeightPx.intValue)
+    }
+
+    @Test fun folderCoverReplacesOnlyTheExpandedLabelsAndUsesTheMeasuredOffset() {
+        host.update("相机", "20 个视频", "folder:1", {}, hasExpandedCover = true)
+        layoutWindow()
+        assertEquals("相机", host.root.collapsedTitle)
+        assertEquals("20 个视频", host.root.collapsedSubtitle)
+        assertEquals("", host.root.expandedTitle)
+        assertEquals("", host.root.expandedSubtitle)
+        assertEquals(0f, host.glass.coverExpansion, 0f)
+
+        host.root.setExpanded(true, false)
+        layoutWindow()
+        assertEquals(1f, host.glass.coverExpansion, 0f)
+        assertEquals(1f, host.glass.pillFraction, 0f)
+        host.root.setExpanded(false, false)
+        layoutWindow()
+        assertEquals(0f, host.glass.coverExpansion, 0f)
+
+        host.update("相机", "20 个视频", "folder:1", {})
+        layoutWindow()
+        assertEquals("相机", host.root.expandedTitle)
+        assertEquals("20 个视频", host.root.expandedSubtitle)
+    }
+
+    @Test fun folderActionsStayNearTheStatusBarWhenTheCoverExpands() {
+        val folder = OneUiCollapsingPageView(activity.get(), pinToolbarToTop = true)
+        try {
+            activity.get().setContentView(folder)
+            folder.update("相机", "20 个视频", "folder:1", {}, hasExpandedCover = true)
+            layoutWindow(folder)
+            val toolbarPosition = IntArray(2)
+            folder.root.toolbar.getLocationInWindow(toolbarPosition)
+            val compactTop = toolbarPosition[1]
+            val compactInset = folder.headerHeightPx.intValue
+
+            folder.root.setExpanded(true, false)
+            layoutWindow(folder)
+            folder.root.toolbar.getLocationInWindow(toolbarPosition)
+            assertEquals(compactTop.toFloat(), toolbarPosition[1].toFloat(), 1f)
+            assertTrue(folder.headerHeightPx.intValue > compactInset)
+        } finally {
+            folder.close()
+        }
+    }
+
     @Test fun downwardDragsExpandAndUpwardDragsRestoreTheEntryPosition() {
         val initial = host.headerHeightPx.intValue
         val content = host.root.findViewById<FrameLayout>(R.id.settings_container).getChildAt(0)
@@ -160,16 +219,16 @@ class OneUiCollapsingPageTest {
         }
     }
 
-    private fun layoutWindow() {
-        val density = host.resources.displayMetrics.density
+    private fun layoutWindow(page: OneUiCollapsingPageView = host) {
+        val density = page.resources.displayMetrics.density
         val width = (412 * density).toInt()
         val height = (892 * density).toInt()
         repeat(4) {
-            host.requestLayout()
-            host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            page.requestLayout()
+            page.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            host.layout(0, 0, width, height)
-            host.root.viewTreeObserver.dispatchOnPreDraw()
+            page.layout(0, 0, width, height)
+            page.root.viewTreeObserver.dispatchOnPreDraw()
         }
     }
 }

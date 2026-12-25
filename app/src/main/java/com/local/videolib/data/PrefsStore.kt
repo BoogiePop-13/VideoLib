@@ -131,6 +131,10 @@ class PrefsStore(context: Context) {
         get() = prefs.getString(KEY_SORT, SortOption.DATE_DESC.name) ?: SortOption.DATE_DESC.name
         set(value) = prefs.edit().putString(KEY_SORT, value).apply()
 
+    internal var groupFolderVideosByDate: Boolean
+        get() = prefs.getBoolean("group_folder_videos_by_date", false)
+        set(value) = prefs.edit { putBoolean("group_folder_videos_by_date", value) }
+
     /** 是否显示隐藏文件夹 */
     var showHiddenFolders: Boolean
         get() = prefs.getBoolean(KEY_SHOW_HIDDEN, false)

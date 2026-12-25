@@ -92,7 +92,7 @@ internal fun TrashScreen(manager: MediaManagementViewModel, onBack: () -> Unit) 
                 }
             }
         },
-    ) { headerPadding ->
+    ) { headerPadding, _ ->
         Box(Modifier.fillMaxSize()) {
             Surface(Modifier.fillMaxSize().hazeSource(haze), color = MaterialTheme.colorScheme.surface) {
                 Box(Modifier.fillMaxSize()) {

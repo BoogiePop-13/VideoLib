@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -41,7 +42,7 @@ internal fun MediaPanelDialog(
         }
         PillMenuOverlayHost {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
-                val shape = ContinuousRoundedShape(28.dp)
+                val shape = ContinuousRoundedShape(dimensionResource(R.dimen.library_popup_corner_radius))
                 val foreground = if (dark) Color.White else Color.Black
                 val glass = if (hazeState != null) Modifier.hazeEffect(hazeState, LibraryPillHazeStyle).background(LibraryPillBackgroundColor)
                     else Modifier.background(if (dark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface)

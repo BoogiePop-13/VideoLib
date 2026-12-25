@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -55,6 +56,7 @@ import com.local.videolib.data.*
 import com.local.videolib.R
 import com.local.videolib.ui.components.LibraryDropdownMenu
 import com.local.videolib.ui.components.LibraryDropdownMenuItem
+import com.local.videolib.ui.components.LibraryMoreMenuWidth
 import com.local.videolib.ui.components.LibraryPillSelectionColor
 import com.local.videolib.ui.components.animateGrayColor
 import com.local.videolib.ui.components.GrayIndication
@@ -175,6 +177,7 @@ internal fun MediaManagementMenu(
         hazeState = hazeState,
         aboveAnchor = true,
         anchorTopPx = anchorTopPx,
+        menuWidth = LibraryMoreMenuWidth,
     ) {
         // Keep the exiting rows stable, but never retain their video list after the popup leaves.
         var lastMenu by remember { mutableStateOf(current) }
@@ -203,7 +206,6 @@ internal fun MediaManagementMenu(
     }
 }
 
-private val DestinationFormShape = ContinuousRoundedShape(26.dp)
 private val DestinationControlShape = ContinuousRoundedShape(14.dp)
 
 @Composable
@@ -219,6 +221,7 @@ private fun DestinationForm(
     content: @Composable ColumnScope.(Boolean) -> Unit,
 ) {
     var choosing by remember { mutableStateOf(false) }
+    val formShape = ContinuousRoundedShape(dimensionResource(R.dimen.library_popup_corner_radius))
     val dismissOrBack = { if (choosing) choosing = false else dismiss() }
     Dialog(onDismissRequest = dismissOrBack, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -252,10 +255,10 @@ private fun DestinationForm(
                 Surface(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().height(cardHeight)
                         .semantics { contentDescription = title + "弹窗" },
-                    shape = DestinationFormShape, color = Color.Transparent, contentColor = Color.Black,
+                    shape = formShape, color = Color.Transparent, contentColor = Color.Black,
                     tonalElevation = 0.dp, shadowElevation = 6.dp,
                 ) {
-                    Box(Modifier.fillMaxSize().clip(DestinationFormShape)
+                    Box(Modifier.fillMaxSize().clip(formShape)
                         .hazeEffect(state = hazeState, style = LibraryPillHazeStyle)
                         .background(LibraryPillBackgroundColor)) {
                         // Keep the glass and outer bounds outside the page transition.

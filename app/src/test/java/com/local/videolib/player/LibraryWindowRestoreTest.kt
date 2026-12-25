@@ -1,8 +1,11 @@
 package com.local.videolib.player
 
 import android.Manifest
+import android.os.Looper
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.TextView
+import androidx.compose.ui.platform.ComposeView
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -23,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -60,14 +64,142 @@ class LibraryWindowRestoreTest {
 
     @Test fun insideFolderListKeepsItsFolderAndScrollOffset() = roundTrip(folder = true, mode = 2)
 
-    private fun header(): OneUiCollapsingPageView =
-        (compose.activity.window.decorView as ViewGroup)
-            .descendants.filterIsInstance<OneUiCollapsingPageView>().single()
+    private fun pages() = (compose.activity.window.decorView as ViewGroup)
+        .descendants.filterIsInstance<OneUiCollapsingPageView>().toList()
+
+    private fun header(): OneUiCollapsingPageView = pages().single()
+
+    private fun OneUiCollapsingPageView.windowX(): Int =
+        IntArray(2).also { getLocationInWindow(it) }[0]
 
     private fun setExpanded(value: Boolean) {
         compose.runOnIdle { header().root.setExpanded(value, false) }
         compose.mainClock.advanceTimeBy(96)
         compose.waitForIdle()
+    }
+
+    @Test fun folderEntryAndBackSlideTheFullPageAtBothHeaderSizes() {
+        showLibrary(folder = true, mode = 0)
+        compose.mainClock.autoAdvance = false
+        val name = compose.runOnIdle { model.filteredFolders.first().name }
+        for (expanded in listOf(false, true)) {
+            setExpanded(expanded)
+            val homeHeight = compose.runOnIdle { header().headerHeightPx.intValue }
+            compose.onNodeWithText(name).performClick()
+            verifyFolderPageFrames("文件夹", name)
+            compose.onNodeWithTag("library-tab-1").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1f, header().glass.coverExpansion, 0f) }
+            if (!expanded) setExpanded(false)
+            compose.runOnIdle {
+                if (expanded) compose.activity.onBackPressedDispatcher.onBackPressed()
+                else header().root.toolbar.children.filterIsInstance<ImageButton>().first().performClick()
+            }
+            verifyFolderPageFrames(name, "文件夹")
+            compose.onNodeWithTag("library-tab-1").assertIsDisplayed().assertIsEnabled()
+            compose.runOnIdle { assertEquals(homeHeight, header().headerHeightPx.intValue) }
+        }
+    }
+
+    private fun verifyFolderPageFrames(before: String, after: String) {
+        val entering = before == "文件夹"
+        val offsets = mutableListOf<Int>()
+        repeat(23) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnUiThread {
+                shadowOf(Looper.getMainLooper()).idle()
+                val visible = pages()
+                for (page in visible) {
+                    val root = page.root
+                    val title = root.collapsedTitle.toString()
+                    val parent = title == "文件夹"
+                    assertTrue(title == before || title == after)
+                    assertEquals(if (parent) "1 个文件夹" else "96 个视频", root.collapsedSubtitle.toString())
+                    assertEquals(!parent, root.toolbar.navigationIcon != null)
+                    val actions = root.toolbar.children.filterIsInstance<ComposeView>().single()
+                    assertEquals(0f, actions.translationY, 0f)
+                    assertEquals(1f, actions.transitionAlpha, 0f)
+                    root.appBarLayout.descendants.filterIsInstance<TextView>()
+                        .filter { it.text.toString() == title || it.text.toString() == root.collapsedSubtitle.toString() }
+                        .forEach { assertEquals(1f, it.transitionAlpha, 0f) }
+                }
+                if (visible.size == 2) {
+                    val home = visible.single { it.root.collapsedTitle.toString() == "文件夹" }
+                    val child = visible.single { it !== home }
+                    val x = home.windowX()
+                    if (x in (-home.width + 1) until 0) {
+                        assertEquals("The page edges must meet", x + home.width, child.windowX())
+                        offsets += x
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("Missing full-page motion: $offsets", offsets.distinct().size >= 3)
+        assertTrue("Unexpected direction: $offsets", offsets.zipWithNext().all { (a, b) ->
+            if (entering) b <= a else b >= a
+        })
+        compose.runOnIdle {
+            assertEquals(after, header().root.collapsedTitle.toString())
+            assertEquals(0, header().windowX())
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h892dp-port-night")
+    fun expandedFolderListKeepsItsRowHeightAndSlidesTheBottomTabsWithIt() {
+        showLibrary(folder = true, mode = 2)
+        compose.mainClock.autoAdvance = false
+        setExpanded(true)
+        val row = compose.onNodeWithText(compose.runOnIdle { model.filteredFolders.first().name })
+        val rowNode = row.fetchSemanticsNode()
+        val top = rowNode.positionInRoot.y
+        val tabs = compose.onNodeWithTag("library-tab-1").fetchSemanticsNode()
+        val tabStart = tabs.positionInWindow.x
+        row.performClick()
+        repeat(13) { i ->
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnUiThread {
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals("Outgoing row shifted on frame $i", top, rowNode.positionInRoot.y, 1f)
+                val home = pages().single { it.root.collapsedTitle.toString() == "文件夹" }
+                assertEquals("Tabs should travel with the header", home.windowX().toFloat(),
+                    tabs.positionInWindow.x - tabStart, 1f)
+            }
+        }
+        compose.mainClock.advanceTimeBy(240)
+        compose.onNodeWithTag("library-tab-1").assertDoesNotExist()
+    }
+
+    @Test fun reversingFolderEntryRestoresTheOriginalControlsAndTitle() {
+        showLibrary(folder = true, mode = 1)
+        compose.mainClock.autoAdvance = false
+        setExpanded(true)
+        val top = compose.runOnIdle { header().headerHeightPx.intValue }
+        val name = compose.runOnIdle { model.filteredFolders.first().name }
+        for (elapsed in listOf(64L, 176L)) {
+            compose.onNodeWithText(name).performClick()
+            compose.mainClock.advanceTimeBy(elapsed)
+            val parent = compose.runOnUiThread {
+                shadowOf(Looper.getMainLooper()).idle()
+                pages().single { it.root.collapsedTitle.toString() == "文件夹" }
+            }
+            val previousX = compose.runOnUiThread { parent.windowX() }
+            assertTrue(previousX in (-parent.width + 1) until 0)
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnUiThread {
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(kotlin.math.abs(previousX - parent.windowX()) < parent.width / 4)
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle {
+                assertEquals(null, model.currentFolder)
+                assertEquals("文件夹", header().root.collapsedTitle.toString())
+                assertEquals(0, header().windowX())
+                assertEquals(top, header().headerHeightPx.intValue)
+            }
+            compose.onNodeWithTag("library-tab-1").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithContentDescription("搜索").assertIsDisplayed().assertIsEnabled()
+        }
     }
 
     @Test fun folderBackRestoresTheExpandedOrCollapsedParentIndependently() {
@@ -84,9 +216,9 @@ class LibraryWindowRestoreTest {
             compose.mainClock.advanceTimeBy(350)
             compose.runOnIdle {
                 assertEquals(folder.id, model.currentFolder?.id)
-                assertEquals("Start each detail page compact", compact, header().headerHeightPx.intValue)
+                assertEquals("Start each detail page expanded", 1f, header().glass.coverExpansion, 0f)
             }
-            if (!expectExpanded) setExpanded(true)
+            if (expectExpanded) setExpanded(false)
             compose.runOnIdle {
                 if (expectExpanded) compose.activity.onBackPressedDispatcher.onBackPressed()
                 else header().root.toolbar.children.filterIsInstance<ImageButton>().first().performClick()
@@ -99,18 +231,22 @@ class LibraryWindowRestoreTest {
         }
     }
 
-    @Test fun expandedParentSurvivesPlaybackInsideAFolder() {
+    @Test fun expandedParentAndFoldedFolderSurvivePlayback() {
         showLibrary(folder = true, mode = 1)
         setExpanded(true)
         val before = compose.runOnIdle { header().headerHeightPx.intValue }
         compose.onNodeWithText("Travel").performClick()
         compose.waitForIdle()
+        setExpanded(false)
         compose.runOnIdle { playing = true }
         compose.onNodeWithTag("player-window").assertIsDisplayed()
         compose.runOnIdle { playing = false }
         compose.waitForIdle()
         compose.runOnIdle {
             assertEquals("Travel", model.currentFolder?.name)
+            val detail = header()
+            assertEquals(-detail.root.appBarLayout.totalScrollRange, detail.root.appBarLayout.top)
+            assertEquals(0f, detail.glass.coverExpansion, 0f)
             header().root.toolbar.children.filterIsInstance<ImageButton>().first().performClick()
         }
         compose.waitForIdle()

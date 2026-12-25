@@ -66,7 +66,7 @@ class LibraryTabPillTest {
                 val current by remember(pager) { derivedStateOf { pager.currentPage } }
                 SideEffect { parentCompositions++ }
                 OneUiCollapsingPage(if (current == 0) "视频" else "文件夹", "", "library", { 0 },
-                    onBack = null, hazeState = rememberHazeState(), actions = {}) { header ->
+                    onBack = null, hazeState = rememberHazeState(), actions = {}) { header, _ ->
                     Box(Modifier.fillMaxSize()) {
                         HorizontalPager(pager, modifier = Modifier.fillMaxSize().testTag("library-pager"),
                             beyondViewportPageCount = 1) { page ->

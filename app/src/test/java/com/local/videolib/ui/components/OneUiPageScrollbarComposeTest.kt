@@ -6,11 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,7 +23,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.click
@@ -34,6 +30,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import com.local.videolib.ui.renderPixels
 import com.local.videolib.ui.theme.VideoLibTheme
@@ -44,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -53,7 +51,6 @@ import org.robolectric.annotation.GraphicsMode
 class OneUiPageScrollbarComposeTest {
     @get:Rule val compose = createAndroidComposeRule<OneUiHeaderTestActivity>()
     private val header = mutableIntStateOf(0)
-    private var trackBottomPadding = 0f
     private lateinit var host: View
 
     @Test fun idleAndRestoredListsHideTheThumbAndAllowTapsOnTheEdge() {
@@ -116,9 +113,17 @@ class OneUiPageScrollbarComposeTest {
         }
 
         revealThumb()
+        val normal = requireNotNull(thumbInkBounds())
+        assertEquals(58 * compose.density.density, normal.height.toFloat(), 3f)
+        grabThumb()
+        val grabbed = requireNotNull(thumbInkBounds())
+        assertEquals(8 * compose.density.density, grabbed.width.toFloat(), 1f)
+        compose.runOnIdle { assertEquals(ScrollbarGripFeedback, shadowOf(host).lastHapticFeedbackPerformed()) }
+        assertEquals(70 * compose.density.density, grabbed.height.toFloat(), 2f)
+        assertEquals(normal.center.y.toFloat(), grabbed.center.y.toFloat(), 1f)
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
-            val x = width - 12.dp.toPx()
-            swipe(Offset(x, 22.dp.toPx()), Offset(x, height - 2.dp.toPx()), durationMillis = 180)
+            moveTo(Offset(width - 12.dp.toPx(), height - 2.dp.toPx()))
+            up()
         }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
@@ -128,10 +133,10 @@ class OneUiPageScrollbarComposeTest {
             motion.clear()
         }
 
+        grabThumb()
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
-            val x = width - 12.dp.toPx()
-            val y = height - trackBottomPadding - 22.dp.toPx()
-            swipe(Offset(x, y), Offset(x, 2.dp.toPx()), durationMillis = 180)
+            moveTo(Offset(width - 12.dp.toPx(), 2.dp.toPx()))
+            up()
         }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
@@ -142,7 +147,7 @@ class OneUiPageScrollbarComposeTest {
         }
     }
 
-    @Test fun draggingTheGridThumbMovesToTheMiddleOfTheGrid() {
+    @Test fun aQuickDragMovesTheGridThumbWithoutWaiting() {
         val state = LazyGridState()
         var travel = 0f
         render(state, onDrag = { travel += it }) {
@@ -152,9 +157,10 @@ class OneUiPageScrollbarComposeTest {
         }
 
         revealThumb()
+        val centerY = requireNotNull(thumbInkBounds()).center.y.toFloat()
         compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
             val x = width - 12.dp.toPx()
-            swipe(Offset(x, 22.dp.toPx()), Offset(x, height / 2f), durationMillis = 180)
+            swipe(Offset(x, centerY), Offset(x, height / 2f), durationMillis = 180)
         }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
@@ -192,13 +198,32 @@ class OneUiPageScrollbarComposeTest {
         assertTrue("A vertical drag should reveal the thumb", thumbVisible())
     }
 
-    private fun thumbVisible(): Boolean {
+    private fun grabThumb() {
+        val centerY = requireNotNull(thumbInkBounds()).center.y.toFloat()
+        compose.onNodeWithTag("scrollbar-viewport").performTouchInput {
+            down(Offset(width - 30.dp.toPx(), centerY))
+        }
+        compose.mainClock.advanceTimeBy(160L)
+    }
+
+    private fun thumbVisible(): Boolean = thumbInkBounds() != null
+
+    private fun thumbInkBounds(): IntRect? {
         val bounds = compose.onNodeWithTag("scrollbar-viewport").fetchSemanticsNode().boundsInRoot
         val pixels = compose.runOnIdle { host.renderPixels(bounds) }
+        var left = pixels.width
+        var right = 0
+        var top = pixels.height
+        var bottom = 0
         for (x in pixels.width * 9 / 10 until pixels.width) {
-            for (y in 0 until pixels.height) if (pixels[x, y] != Color.White) return true
+            for (y in 0 until pixels.height) if (pixels[x, y] != Color.White) {
+                left = minOf(left, x)
+                right = maxOf(right, x + 1)
+                top = minOf(top, y)
+                bottom = maxOf(bottom, y + 1)
+            }
         }
-        return false
+        return if (left < right && top < bottom) IntRect(left, top, right, bottom) else null
     }
 
     private fun render(
@@ -210,10 +235,6 @@ class OneUiPageScrollbarComposeTest {
         compose.setContent {
             host = LocalView.current
             VideoLibTheme {
-                val density = LocalDensity.current
-                val bottomInset = WindowInsets.navigationBars.getBottom(density)
-                val bottomPadding = with(density) { 24.dp.toPx() + if (bottomInset > 0) 12.dp.toPx() else 0f }
-                SideEffect { trackBottomPadding = bottomInset + bottomPadding }
                 Box(Modifier.size(320.dp, 560.dp).background(Color.White).testTag("scrollbar-viewport").clickable(onClick = onClick)) {
                     content()
                     OneUiPageScrollbar(state, header, onDrag = onDrag)

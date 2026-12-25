@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -44,13 +45,14 @@ internal fun gridThumbPx(columns: Int, horizontalPaddingDp: Int = 16, gapDp: Int
 }
 
 @Composable
-fun VideoGrid(
+internal fun VideoGrid(
     items: List<VideoItem>,
     repository: VideoRepository,
     selection: Set<String>,
     selectionMode: Boolean,
     resumePositions: Map<String, Long> = emptyMap(),
     header: (@Composable () -> Unit)? = null,
+    dateGroups: VideoDateGroups? = null,
     columns: Int = 3,
     state: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier,
@@ -75,18 +77,26 @@ fun VideoGrid(
         if (header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        items(items, key = { it.uriString }) { item ->
-            VideoCell(
-                item = item,
-                repository = repository,
-                selected = selection.contains(item.uriString),
-                selectionMode = selectionMode,
-                aspect = if (columns == 2) 16f / 9f else 1f,
-                thumbSize = gridThumbPx(columns),
-                resumeMs = resumePositions[item.uriString] ?: 0L,
-                onClick = { onClick(item) },
-                onLongClick = { onLongClick(item) },
-            )
+        fun LazyGridScope.videoCells(videos: List<VideoItem>) {
+            items(videos, key = { it.uriString }) { item ->
+                VideoCell(
+                    item = item,
+                    repository = repository,
+                    selected = selection.contains(item.uriString),
+                    selectionMode = selectionMode,
+                    aspect = if (columns == 2) 16f / 9f else 1f,
+                    thumbSize = gridThumbPx(columns),
+                    resumeMs = resumePositions[item.uriString] ?: 0L,
+                    onClick = { onClick(item) },
+                    onLongClick = { onLongClick(item) },
+                )
+            }
+        }
+        if (dateGroups == null) {
+            videoCells(items)
+        } else for ((date, videos) in dateGroups.sections) {
+            item(key = videoDayHeadingKey(date), span = { GridItemSpan(maxLineSpan) }) { VideoDayHeading(date) }
+            videoCells(videos)
         }
     }
 }

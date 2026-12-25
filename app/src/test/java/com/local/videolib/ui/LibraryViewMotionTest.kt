@@ -133,7 +133,10 @@ class LibraryViewMotionTest {
         change(2)
         val crossing = frame()[328, 28]
         assertTrue("Caption visible under moving covers: $crossing", crossing.green * crossing.alpha < 0.1f)
-        compose.mainClock.advanceTimeBy(700)
+        compose.mainClock.advanceTimeBy(64)
+        val revealed = frame()[328, 28]
+        assertTrue("Caption still faint after 176 ms: $revealed", revealed.green * revealed.alpha > 0.75f)
+        compose.mainClock.advanceTimeBy(636)
         assertEquals(Color.Green, frame()[328, 28])
         change(0)
         val leaving = frame()[328, 28]

@@ -21,15 +21,23 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.CollapsingToolbarLayout
+import com.google.android.material.appbar.SeslAppBarHelper
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 import kotlin.math.roundToInt
 import com.local.videolib.R
 import com.local.videolib.ui.theme.oneUiAccentColor
 import dev.oneuiproject.oneui.design.R as OneUiR
 
+private const val ExpandedAppBarHeightScale = 0.85f
+
 /** Shares the sample's native app bar across full-window preferences and Compose content. */
-internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
+internal class OneUiSettingsLayout(
+    private val root: ToolbarLayout,
+    private val pinToolbarToTop: Boolean = false,
+) {
     private var bottomInset = 0
+    private var appliedExpandedProportion = 0f
+    private val scrollBehavior = TopStartAppBarBehavior()
     private val accentColor = root.context.oneUiAccentColor()
     private val primary = ComposeColor(accentColor)
     private val glassIcon = root.context.obtainStyledAttributes(intArrayOf(R.attr.videoLibOnAccent)).use {
@@ -54,6 +62,7 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
         coordinator.clipToPadding = false
         root.mainRoundedCorners = ToolbarLayout.MainRoundedCorners.NONE
         root.appBarLayout.apply {
+            (layoutParams as CoordinatorLayout.LayoutParams).behavior = scrollBehavior
             fitsSystemWindows = false
             setBackgroundColor(Color.TRANSPARENT)
             foreground = null
@@ -69,6 +78,9 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
             outlineProvider = null
             contentScrim = null
             statusBarScrim = null
+            val appBarParams = layoutParams as AppBarLayout.LayoutParams
+            // Keep reversals smooth for a drag that started at the top.
+            appBarParams.scrollFlags = appBarParams.scrollFlags or AppBarLayout.LayoutParams.SESL_SCROLL_FLAG_NO_SCROLL_HOLD
             setExpandedTitleColor(accentColor)
             setCollapsedTitleTextColor(accentColor)
         }
@@ -109,7 +121,15 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
             root.setPadding(safe.left, safe.top, safe.right, 0)
             insets
         }
+        updateExpandedHeight()
         ViewCompat.requestApplyInsets(root)
+    }
+
+    fun updateExpandedHeight() {
+        val proportion = SeslAppBarHelper.getAppBarProPortion(root.context) * ExpandedAppBarHeightScale
+        if (proportion == appliedExpandedProportion) return
+        root.appBarLayout.seslSetCustomHeightProportion(proportion > 0f, proportion)
+        appliedExpandedProportion = proportion
     }
 
     fun attach(
@@ -117,10 +137,7 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
         glass: SettingsGlassState,
         setContentPadding: (Int, Int, Int, Int) -> Unit,
     ): AutoCloseable {
-        val collapsingToolbar = root.findViewById<View>(OneUiR.id.toolbarlayout_collapsing_toolbar)
-        val appBarParams = collapsingToolbar.layoutParams as AppBarLayout.LayoutParams
-        // Let a continuous drag reverse direction at the beginning of the list.
-        appBarParams.scrollFlags = appBarParams.scrollFlags or AppBarLayout.LayoutParams.SESL_SCROLL_FLAG_NO_SCROLL_HOLD
+        scrollBehavior.canScrollBack = { list.canScrollVertically(-1) }
         val horizontalPadding = list.applySettingsScrollbarStyle(accentColor)
         root.toolbar.contentInsetStartWithNavigation = horizontalPadding +
             root.resources.getDimensionPixelSize(R.dimen.settings_back_diameter) +
@@ -162,6 +179,7 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
         return AutoCloseable {
             scrollbarDrag.close()
             header.close()
+            scrollBehavior.canScrollBack = { false }
         }
     }
 
@@ -173,6 +191,7 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
         scrollOffset: () -> Int,
         onHeaderBottomChanged: (Int) -> Unit,
     ): AutoCloseable {
+        scrollBehavior.canScrollBack = { scrollOffset() > 0 }
         root.toolbar.setContentInsetsRelative(horizontalPadding, horizontalPadding)
         root.toolbar.contentInsetStartWithNavigation = horizontalPadding +
             root.resources.getDimensionPixelSize(R.dimen.settings_back_diameter) +
@@ -184,6 +203,10 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
             root.appBarLayout.getLocationInWindow(position)
             headerBottom = position[1] + root.appBarLayout.height
             content.getLocationInWindow(position)
+            val range = root.appBarLayout.totalScrollRange
+            glass.coverExpansion = if (glass.hasExpandedCover && range > 0) {
+                1f - SettingsGlassGeometry.collapseProgress(root.appBarLayout.top, range)
+            } else 0f
             onHeaderBottomChanged((headerBottom - position[1]).coerceAtLeast(0))
         }
         return observeHeader(content, glass, ::updatePadding,
@@ -209,6 +232,7 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
         val toolbarPosition = IntArray(2)
         val backPosition = IntArray(2)
         val titleColors = root.toolbar.children.filterIsInstance<TextView>().map { it to it.textColors }.toList()
+        val titleFadeDistance = root.resources.getDimension(R.dimen.settings_compact_title_fade_distance)
         var appliedTitleAlpha = -1
         val appBarListener = AppBarLayout.OnOffsetChangedListener { _, _ -> updatePadding() }
         val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePadding() }
@@ -218,23 +242,42 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
             if (content.width > 0 && content.height > 0) {
                 updatePadding()
                 content.getLocationInWindow(contentPosition)
-                root.toolbar.getLocationInWindow(toolbarPosition)
+                val toolbar = root.toolbar
+                val appBar = root.appBarLayout
+                toolbar.getLocationInWindow(toolbarPosition)
+                if (pinToolbarToTop) {
+                    // Keep actions in the top safe area as the native bar grows below them.
+                    val compactHeight = appBar.height - appBar.totalScrollRange
+                    val targetTop = contentPosition[1] + root.paddingTop +
+                        (compactHeight - toolbar.height).coerceAtLeast(0) / 2
+                    val unpinnedTop = toolbarPosition[1] - toolbar.translationY.roundToInt()
+                    toolbar.translationY = (targetTop - unpinnedTop).coerceAtMost(0).toFloat()
+                    toolbar.getLocationInWindow(toolbarPosition)
+                }
                 val headerTop = toolbarPosition[1].toFloat()
-                val headerBottom = headerTop + root.toolbar.height
+                val headerBottom = headerTop + toolbar.height
                 val collapse = SettingsGlassGeometry.collapseProgress(
-                    root.appBarLayout.top, root.appBarLayout.totalScrollRange,
+                    appBar.top, appBar.totalScrollRange,
                 )
+                val firstContentTop = contentTop(contentPosition[1])
                 val fraction = collapse * SettingsGlassGeometry.headerOverlapProgress(
-                    headerTop, headerBottom, contentTop(contentPosition[1]),
+                    headerTop, headerBottom, firstContentTop,
                 )
-                glass.pillFraction = fraction
-                val titleAlpha = ((1f - fraction) * 255f).roundToInt()
-                if (appliedTitleAlpha != titleAlpha) {
-                    val tint = headerAccent(primary, glassIcon, fraction).toArgb()
-                    if (backButton != null && backButton.imageTintList?.defaultColor != tint) {
-                        backButton.imageTintList = ColorStateList.valueOf(tint)
+                val pillFraction = maxOf(fraction, glass.coverExpansion)
+                glass.pillFraction = pillFraction
+                backButton?.let { back ->
+                    val tint = headerAccent(primary, glassIcon, pillFraction).toArgb()
+                    if (back.imageTintList?.defaultColor != tint) {
+                        back.imageTintList = ColorStateList.valueOf(tint)
                     }
-                    // SESL owns view alpha. Text color handles the compact header's content overlap.
+                }
+
+                // SESL still owns the expanded-to-compact alpha. Use a shorter overlap for the text.
+                val titleFade = collapse * SettingsGlassGeometry.headerOverlapProgress(
+                    maxOf(headerTop, headerBottom - titleFadeDistance), headerBottom, firstContentTop,
+                )
+                val titleAlpha = ((1f - titleFade) * 255f).roundToInt()
+                if (appliedTitleAlpha != titleAlpha) {
                     for ((title, colors) in titleColors) {
                         val faded = if (titleAlpha == 255) colors else colors.withAlpha(
                             (Color.alpha(colors.defaultColor) * titleAlpha / 255f).roundToInt(),
@@ -264,8 +307,75 @@ internal class OneUiSettingsLayout(private val root: ToolbarLayout) {
             root.appBarLayout.removeOnOffsetChangedListener(appBarListener)
             content.removeOnLayoutChangeListener(layoutListener)
             for ((title, colors) in titleColors) title.setTextColor(colors)
+            if (pinToolbarToTop) root.toolbar.translationY = 0f
         }
     }
+}
+
+/** Expand only during a new touch scroll that starts at the top of the content. */
+private class TopStartAppBarBehavior : AppBarLayout.Behavior() {
+    var canScrollBack: () -> Boolean = { false }
+    private var touchStartedAtTop = false
+
+    init {
+        setDragCallback(object : DragCallback() {
+            override fun canDrag(appBarLayout: AppBarLayout): Boolean = !canScrollBack()
+        })
+    }
+
+    override fun onStartNestedScroll(
+        parent: CoordinatorLayout,
+        child: AppBarLayout,
+        directTargetChild: View,
+        target: View,
+        nestedScrollAxes: Int,
+        type: Int,
+    ): Boolean {
+        val accepted = super.onStartNestedScroll(parent, child, directTargetChild, target, nestedScrollAxes, type)
+        if (accepted && type == ViewCompat.TYPE_TOUCH) touchStartedAtTop = !canScrollBack()
+        return accepted
+    }
+
+    override fun onNestedPreScroll(
+        parent: CoordinatorLayout,
+        child: AppBarLayout,
+        target: View,
+        dx: Int,
+        dy: Int,
+        consumed: IntArray,
+        type: Int,
+    ) {
+        if (dy < 0 && !canExpand(type)) return
+        super.onNestedPreScroll(parent, child, target, dx, dy, consumed, type)
+    }
+
+    override fun onNestedScroll(
+        parent: CoordinatorLayout,
+        child: AppBarLayout,
+        target: View,
+        dxConsumed: Int,
+        dyConsumed: Int,
+        dxUnconsumed: Int,
+        dyUnconsumed: Int,
+        type: Int,
+        consumed: IntArray,
+    ) {
+        val remainingY = if (canExpand(type)) dyUnconsumed else dyUnconsumed.coerceAtLeast(0)
+        super.onNestedScroll(parent, child, target, dxConsumed, dyConsumed, dxUnconsumed, remainingY, type, consumed)
+    }
+
+    override fun onNestedPreFling(
+        parent: CoordinatorLayout,
+        child: AppBarLayout,
+        target: View,
+        velocityX: Float,
+        velocityY: Float,
+    ): Boolean {
+        if (velocityY < 0f && !touchStartedAtTop) return false
+        return super.onNestedPreFling(parent, child, target, velocityX, velocityY)
+    }
+
+    private fun canExpand(type: Int): Boolean = type == ViewCompat.TYPE_TOUCH && touchStartedAtTop
 }
 
 private class FullWindowContentBehavior(private val root: View) : AppBarLayout.ScrollingViewBehavior() {

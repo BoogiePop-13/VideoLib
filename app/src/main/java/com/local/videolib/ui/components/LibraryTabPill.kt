@@ -38,7 +38,12 @@ import com.local.videolib.ui.theme.VideoLibTheme
 
 /** The library's two tabs share the enclosing floating glass surface. */
 @Composable
-internal fun LibraryTabPill(pager: PagerState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun LibraryTabPill(
+    pager: PagerState,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val selectedTint = glassAccent()
     val selected by remember(pager) { derivedStateOf { pager.targetPage } }
     Box(modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
@@ -57,7 +62,7 @@ internal fun LibraryTabPill(pager: PagerState, onSelect: (Int) -> Unit, modifier
                     val tint by animateGrayColor(if (active) selectedTint else Color.Black)
                     Box(Modifier.width(itemWidth).fillMaxHeight().testTag("library-tab-$page")
                         .clip(ContinuousRoundedShape(22.dp))
-                        .selectable(active, role = Role.Tab, interactionSource = null, indication = null,
+                        .selectable(active, enabled = enabled, role = Role.Tab, interactionSource = null, indication = null,
                             onClick = { onSelect(page) }),
                         contentAlignment = Alignment.Center) {
                         Text(label, fontSize = 15.sp, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,

@@ -1,6 +1,7 @@
 package com.local.videolib.ui.components
 
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.view.ViewConfiguration
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,10 +48,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.content.res.use
 import com.local.videolib.R
 import com.local.videolib.ui.settings.SettingsGlassGeometry
@@ -64,18 +68,22 @@ import kotlin.math.roundToInt
 
 internal data class ScrollbarThumb(val offset: Float, val length: Float)
 
+/** Leave room for movement even in a very short window. */
+internal fun fixedScrollbarThumbLength(trackSize: Float, fixedLength: Float): Float =
+    minOf(fixedLength, trackSize - 1f).coerceAtLeast(0f)
+
 /** ScrollIndicatorState uses Int.MAX_VALUE while a lazy layout has not been measured. */
 internal fun calculateScrollbarThumb(
     scrollOffset: Int,
     contentSize: Int,
     viewportSize: Int,
     trackSize: Float,
-    minimumLength: Float,
+    fixedLength: Float,
 ): ScrollbarThumb? {
     if (scrollOffset == Int.MAX_VALUE || contentSize == Int.MAX_VALUE || viewportSize == Int.MAX_VALUE ||
-        viewportSize <= 0 || contentSize <= viewportSize || trackSize <= 0f) return null
-    val length = (trackSize * viewportSize.toFloat() / contentSize)
-        .coerceIn(minimumLength.coerceIn(0f, trackSize), trackSize)
+        viewportSize <= 0 || contentSize <= viewportSize) return null
+    val length = fixedScrollbarThumbLength(trackSize, fixedLength)
+    if (length <= 0f) return null
     val progress = scrollOffset.coerceIn(0, contentSize - viewportSize).toFloat() / (contentSize - viewportSize)
     return ScrollbarThumb((trackSize - length) * progress, length)
 }
@@ -89,10 +97,13 @@ internal fun OneUiPageScrollbar(
     state: ScrollableState?,
     headerHeight: IntState,
     modifier: Modifier = Modifier,
+    onGrab: () -> Unit = {},
+    beforeSeek: suspend () -> Unit = {},
     onDrag: (Float) -> Unit = {},
 ) {
     if (state == null) return
     val context = LocalContext.current
+    val view = LocalView.current
     val theme = context.oneUiSettingsTheme()
     val accent = MaterialTheme.colorScheme.primary.toArgb()
     val drawable = remember(context, theme, accent) {
@@ -103,10 +114,17 @@ internal fun OneUiPageScrollbar(
     } ?: return
 
     val onMovement by rememberUpdatedState(onDrag)
+    val onGrabbed by rememberUpdatedState(onGrab)
+    val prepareSeek by rememberUpdatedState(beforeSeek)
     val requests = remember(state) { Channel<Float?>(Channel.CONFLATED) }
     LaunchedEffect(state) {
         requests.receiveAsFlow().collectLatest { fraction ->
-            if (fraction == null) state.stopScroll(MutatePriority.UserInput) else state.seekScrollbar(fraction, onMovement)
+            if (fraction == null) {
+                state.stopScroll(MutatePriority.UserInput)
+            } else {
+                prepareSeek()
+                state.seekScrollbar(fraction, onMovement)
+            }
         }
     }
 
@@ -128,7 +146,7 @@ internal fun OneUiPageScrollbar(
         if (dragging) {
             visible = true
         } else if (visible && !scrolling) {
-            delay(ViewConfiguration.getScrollDefaultDelay().toLong())
+            delay(ScrollbarIdleDelayMillis.toLong())
             visible = false
         }
     }
@@ -150,26 +168,33 @@ internal fun OneUiPageScrollbar(
     val bottom = SettingsGlassGeometry.edgeExtent(bottomInset, bottomFeather) + bottomSpacing
     val width = drawable.intrinsicWidth.takeIf { it > 0 }
         ?: ViewConfiguration.get(context).scaledScrollBarSize
+    val fixedLength = with(density) { dimensionResource(R.dimen.settings_scrollbar_thumb_length).toPx() }
+    val touchWidth = maxOf(width, with(density) { 36.dp.roundToPx() })
+    val grip = remember(context, density.density) { ScrollbarGrip(context.resources) }
+    val paintedBounds = remember { Rect() }
+    val gripProgress = animateFloatAsState(if (dragging) 1f else 0f, tween(120), label = "scrollbarGrip")
     var height by remember { mutableIntStateOf(0) }
     val top = headerHeight.intValue.coerceIn(0, height)
     val trackHeight = (height - top - bottom).toFloat()
     val thumb = state.scrollIndicatorState?.let {
-        calculateScrollbarThumb(0, it.contentSize, it.viewportSize, trackHeight, width * 2f)
+        calculateScrollbarThumb(0, it.contentSize, it.viewportSize, trackHeight, fixedLength)
     }
     val travel = if (thumb != null) trackHeight - thumb.length else 0f
     val currentTravel by rememberUpdatedState(travel)
 
     Box(modifier.fillMaxSize().onSizeChanged { height = it.height }) {
         if (thumb != null && (visible || opacity.value > 0.01f)) {
+            val thumbLength = thumb.length.roundToInt()
             Canvas(
                 Modifier.align(Alignment.TopEnd)
                     .offset {
                         val position = dragFraction?.let { it * travel } ?: state.scrollbarOffset(travel)
-                        IntOffset(-edgeInset, top + position.roundToInt())
+                        IntOffset(-edgeInset, top + position.roundToInt() - grip.endOutset)
                     }
-                    .width(with(density) { width.toDp() })
-                    .height(with(density) { thumb.length.toDp() })
-                    .pointerInput(state) {
+                    .width(with(density) { touchWidth.toDp() })
+                    .height(with(density) { (thumbLength + 2 * grip.endOutset).toDp() })
+                    .testTag("page-scrollbar-thumb")
+                    .pointerInput(state, view) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             val initialTravel = currentTravel
@@ -178,6 +203,8 @@ internal fun OneUiPageScrollbar(
                             val initialOffset = state.scrollbarOffset(initialTravel)
                             var distance = 0f
                             dragFraction = scrollbarDragFraction(initialOffset, initialTravel, 0f)
+                            onGrabbed()
+                            view.performHapticFeedback(ScrollbarGripFeedback)
                             requests.trySend(null)
                             try {
                                 while (true) {
@@ -187,8 +214,10 @@ internal fun OneUiPageScrollbar(
                                     if (delta != 0f) {
                                         distance += delta
                                         val fraction = scrollbarDragFraction(initialOffset, initialTravel, distance)
-                                        dragFraction = fraction
-                                        requests.trySend(fraction)
+                                        if (dragFraction != fraction) {
+                                            dragFraction = fraction
+                                            requests.trySend(fraction)
+                                        }
                                     }
                                     change.consume()
                                     if (!change.pressed) break
@@ -199,9 +228,17 @@ internal fun OneUiPageScrollbar(
                         }
                     },
             ) {
-                drawable.alpha = (opacity.value.coerceIn(0f, 1f) * 255f).roundToInt()
-                drawable.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
-                drawIntoCanvas { drawable.draw(it.nativeCanvas) }
+                val alpha = (opacity.value.coerceIn(0f, 1f) * 255f).roundToInt()
+                val left = if (direction == LayoutDirection.Ltr) touchWidth - width else 0
+                paintedBounds.set(left, grip.endOutset, left + width, grip.endOutset + thumbLength)
+                val progress = gripProgress.value
+                if (progress > 0f) {
+                    drawIntoCanvas { grip.draw(it.nativeCanvas, paintedBounds, progress, accent, alpha) }
+                } else {
+                    drawable.alpha = alpha
+                    drawable.bounds = paintedBounds
+                    drawIntoCanvas { drawable.draw(it.nativeCanvas) }
+                }
             }
         }
     }

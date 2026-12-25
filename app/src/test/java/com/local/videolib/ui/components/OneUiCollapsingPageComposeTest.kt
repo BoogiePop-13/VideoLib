@@ -1,5 +1,6 @@
 package com.local.videolib.ui.components
 
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.background
@@ -49,8 +50,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w412dp-h892dp-port")
@@ -63,6 +66,7 @@ class OneUiCollapsingPageComposeTest {
     private var actionClicks = 0
     private var toolbarOverlap = Float.NaN
     private var empty by mutableStateOf(false)
+    private var coveredPage by mutableStateOf(false)
 
     @Before fun composeMediaPage() {
         compose.setContent {
@@ -76,6 +80,7 @@ class OneUiCollapsingPageComposeTest {
                         onBack = {},
                         hazeState = haze,
                         scrollState = list,
+                        hasExpandedCover = coveredPage,
                         actions = { headerOverlap ->
                             val overlap = headerOverlap()
                             SideEffect { toolbarOverlap = overlap }
@@ -87,7 +92,7 @@ class OneUiCollapsingPageComposeTest {
                                 }
                             }
                         },
-                    ) { header ->
+                    ) { header, _ ->
                         Box(Modifier.fillMaxSize().testTag("media-content")) {
                             if (empty) {
                                 OneUiEmptyContent(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -146,6 +151,31 @@ class OneUiCollapsingPageComposeTest {
         }
     }
 
+    @Test fun downwardDragFromScrolledContentRequiresANewPullAtTheTop() {
+        val list = compose.onNodeWithTag("media-list")
+        for (stepTime in listOf(50L, 8L)) {
+            compose.runOnIdle { pageHost().root.setExpanded(false, false) }
+            list.performScrollToIndex(3)
+            val collapsed = compose.runOnIdle { pageHost().headerHeightPx.intValue }
+
+            list.performTouchInput {
+                down(Offset(width / 2f, height * 0.24f))
+                repeat(12) {
+                    moveBy(Offset(0f, height * 0.62f / 12), delayMillis = stepTime)
+                }
+            }
+            compose.runOnIdle {
+                assertEquals("The first drag should reach the top of the list", 0, pageHost().scrollPosition())
+                assertEquals("Reaching the top must leave the app bar compact", collapsed, pageHost().headerHeightPx.intValue)
+            }
+            list.performTouchInput { up() }
+            compose.runOnIdle { assertEquals(collapsed, pageHost().headerHeightPx.intValue) }
+
+            dragBody(240f)
+            compose.runOnIdle { assertTrue(pageHost().headerHeightPx.intValue > collapsed) }
+        }
+    }
+
     @Test fun toolbarActionsReceiveTheNativeContentOverlapProgress() {
         compose.runOnIdle { assertEquals(0f, toolbarOverlap, 0f) }
         compose.onNodeWithTag("media-list").performScrollToIndex(3)
@@ -165,6 +195,44 @@ class OneUiCollapsingPageComposeTest {
         val initial = compose.runOnIdle { pageHost().headerHeightPx.intValue }
         dragBody(240f)
         compose.runOnIdle { assertTrue(pageHost().headerHeightPx.intValue > initial) }
+    }
+
+    @Test fun grabbingFromAnExpandedCoverFoldsItBeforeSeekingTheList() {
+        compose.runOnIdle { coveredPage = true }
+        dragBody(-140f)
+        compose.mainClock.autoAdvance = false
+        val list = compose.onNodeWithTag("media-list")
+        list.performScrollToIndex(0)
+        compose.runOnIdle { pageHost().root.setExpanded(true, false) }
+        compose.mainClock.advanceTimeBy(64L)
+
+        compose.runOnIdle { assertEquals(1f, pageHost().glass.coverExpansion, 0f) }
+        val thumb = compose.onNodeWithTag("page-scrollbar-thumb", useUnmergedTree = true)
+        thumb.performTouchInput { down(center) }
+        compose.runOnIdle {
+            assertEquals(1f, pageHost().glass.coverExpansion, 0f)
+            assertEquals(0, pageHost().scrollPosition())
+            val overlay = pageHost().root.findViewById<ViewGroup>(R.id.settings_glass_container)
+            assertEquals(ScrollbarGripFeedback, shadowOf(overlay.getChildAt(0)).lastHapticFeedbackPerformed())
+        }
+        thumb.performTouchInput {
+            moveBy(Offset(0f, 200.dp.toPx()))
+            up()
+        }
+        repeat(30) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnUiThread { shadowOf(Looper.getMainLooper()).idleFor(16L, TimeUnit.MILLISECONDS) }
+            compose.runOnIdle {
+                if (pageHost().glass.coverExpansion > 0f) assertEquals(0, pageHost().scrollPosition())
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val host = pageHost()
+            assertEquals(0f, host.glass.coverExpansion, 0f)
+            assertTrue("The pending seek should move the list after collapse", host.scrollPosition() > 0)
+        }
     }
 
     @Test fun systemBarInsetsReachTheNativeHeaderThroughCompose() {

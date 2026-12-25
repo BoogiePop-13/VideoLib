@@ -43,4 +43,19 @@ class AbovePillMenuPositionProviderTest {
         assertEquals(30, position.x)
         assertEquals(30, position.y)
     }
+
+    @Test fun shadowPaddingPreservesThePanelAlignmentAndStopsAtThePill() {
+        val padded = AbovePillMenuPositionProvider(gap = 12, margin = 8, shadowPadding = 20)
+        val anchor = IntRect(80, 600, 360, 672)
+        val window = IntSize(412, 720)
+        val popup = IntSize(195, 212)
+        val ltr = padded.calculatePosition(anchor, window, LayoutDirection.Ltr, popup)
+        val rtl = padded.calculatePosition(anchor, window, LayoutDirection.Rtl, popup)
+
+        assertEquals(anchor.right, ltr.x + popup.width - 20)
+        assertEquals(anchor.left, rtl.x + 20)
+        assertEquals(12, anchor.top - (ltr.y + popup.height - 12))
+        assertEquals(anchor.top, ltr.y + popup.height)
+        assertEquals(130, padded.availableHeight(anchorTop = 162, safeTop = 0))
+    }
 }

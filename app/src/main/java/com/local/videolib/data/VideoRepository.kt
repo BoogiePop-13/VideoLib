@@ -36,6 +36,8 @@ data class VideoItem(
     val volumeName: String = "external_primary",
     val mimeType: String = "video/mp4",
     val expiresAtSeconds: Long? = null,
+    val dateTaken: Long = 0L,
+    val dateAdded: Long = 0L,
 ) {
     /** 真正需要 Uri 时才解析，数据层保持纯 Kotlin，便于单元测试 */
     val uri: Uri get() = Uri.parse(uriString)
@@ -154,6 +156,8 @@ class VideoRepository private constructor(private val context: Context) {
             MediaStore.Video.Media.BUCKET_ID,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
             MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.VOLUME_NAME,
             MediaStore.MediaColumns.MIME_TYPE,
@@ -174,6 +178,8 @@ class VideoRepository private constructor(private val context: Context) {
             val bucketNameCol =
                 cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+            val takenCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_TAKEN)
+            val addedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
             val pathCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
             val volumeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -199,6 +205,8 @@ class VideoRepository private constructor(private val context: Context) {
                     volumeName = itemVolume,
                     mimeType = cursor.getString(mimeCol) ?: "video/mp4",
                     expiresAtSeconds = if (cursor.isNull(expiresCol)) null else cursor.getLong(expiresCol),
+                    dateTaken = if (takenCol >= 0) cursor.getLong(takenCol) else 0L,
+                    dateAdded = if (addedCol >= 0) cursor.getLong(addedCol) * 1000L else 0L,
                 )
             }
         }
@@ -206,12 +214,16 @@ class VideoRepository private constructor(private val context: Context) {
     }
 
     /** Reuse a displayed cover while a different size loads. Only consult the in-memory cache. */
-    internal fun cachedThumbnail(item: VideoItem, sizePx: Int): Bitmap? {
-        val requested = bucketOf(sizePx)
+    internal fun cachedThumbnail(item: VideoItem, sizePx: Int): Bitmap? =
+        cachedThumbnailForBucket(item, bucketOf(sizePx), allowSmaller = true)
+
+    private fun cachedThumbnailForBucket(item: VideoItem, requested: Int, allowSmaller: Boolean): Bitmap? {
         thumbCache.get(thumbnailKey(item, requested))?.let { return it }
         for (index in thumbnailBuckets.indices.reversed()) {
             val bucket = thumbnailBuckets[index]
-            if (bucket != requested) thumbCache.get(thumbnailKey(item, bucket))?.let { return it }
+            if (bucket != requested && (allowSmaller || bucket > requested)) {
+                thumbCache.get(thumbnailKey(item, bucket))?.let { return it }
+            }
         }
         return null
     }
@@ -225,11 +237,12 @@ class VideoRepository private constructor(private val context: Context) {
         val key = thumbnailKey(item, bucket)
         val generation = cacheGeneration
 
-        thumbCache.get(key)?.let { return it }
+        cachedThumbnailForBucket(item, bucket, allowSmaller = false)?.let { return it }
 
         return thumbnailRequests.getOrLoad("$generation:$key") {
             decodePermits.withPermit {
-                thumbCache.get(key) ?: loadThumbnail(item, bucket, key, generation)
+                cachedThumbnailForBucket(item, bucket, allowSmaller = false)
+                    ?: loadThumbnail(item, bucket, key, generation)
             }
         }
     }

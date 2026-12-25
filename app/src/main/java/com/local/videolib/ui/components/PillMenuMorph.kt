@@ -34,11 +34,13 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
+import com.local.videolib.R
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.roundToInt
@@ -101,12 +103,13 @@ internal fun PillMenuOverlayHost(modifier: Modifier = Modifier, content: @Compos
 /** Register while closed, so opening never waits for a new window or an overlay attachment. */
 @Composable
 internal fun PillMenuMorphPopup(state: PillMenuMorphState, expanded: Boolean, onDismiss: () -> Unit,
-    hazeState: HazeState, above: Boolean, shadowElevation: Dp, content: @Composable ColumnScope.() -> Unit) {
+    hazeState: HazeState, above: Boolean, shadowElevation: Dp, contentWidth: Modifier,
+    content: @Composable ColumnScope.() -> Unit) {
     val host = checkNotNull(LocalPillMenuOverlayHost.current) { "A pill menu needs an overlay host in its own window" }
     state.requestedExpanded = expanded
     state.transitionState.targetState = expanded && state.overlayReady
     val overlayContent by rememberUpdatedState<@Composable () -> Unit> {
-        PillMenuMorphPanel(state, onDismiss, hazeState, above, shadowElevation, host.origin, content)
+        PillMenuMorphPanel(state, onDismiss, hazeState, above, shadowElevation, host.origin, contentWidth, content)
     }
     DisposableEffect(host, state) {
         val entry = PillMenuOverlayEntry(state) { overlayContent() }
@@ -126,7 +129,8 @@ internal fun PillMenuMorphPopup(state: PillMenuMorphState, expanded: Boolean, on
 /** A single glass rectangle morphs between the complete tool pill and the menu. */
 @Composable
 private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
-    hazeState: HazeState, above: Boolean, shadowElevation: Dp, hostOrigin: Offset, content: @Composable ColumnScope.() -> Unit) {
+    hazeState: HazeState, above: Boolean, shadowElevation: Dp, hostOrigin: Offset, contentWidth: Modifier,
+    content: @Composable ColumnScope.() -> Unit) {
     val expanded = state.requestedExpanded
     @Suppress("DEPRECATION")
     val transition = updateTransition(state.transitionState, label = "PillMenuMorph")
@@ -153,6 +157,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     val density = LocalDensity.current
+    val menuCornerRadius = dimensionResource(R.dimen.library_popup_corner_radius)
     val direction = LocalLayoutDirection.current
     val topInset = WindowInsets.safeDrawing.getTop(density)
     val bottomInset = WindowInsets.safeDrawing.getBottom(density)
@@ -186,7 +191,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
                     if (state.afterClose == null) { state.afterClose = action; onDismiss() }
                 },
             ) {
-                Column(Modifier.width(IntrinsicSize.Max).drawWithContent {
+                Column(contentWidth.drawWithContent {
                     val clip = frameClip
                     val path = continuousRoundedPath(Rect(0f, 0f, clip.width, clip.height), radiusPx, smoothing = cornerSmoothing)
                     clipPath(path) { this@drawWithContent.drawContent() }
@@ -200,7 +205,7 @@ private fun PillMenuMorphPanel(state: PillMenuMorphState, onDismiss: () -> Unit,
         val targetRect = Rect(target.left.toFloat(), target.top.toFloat(), target.right.toFloat(), target.bottom.toFloat())
         val frame = pillMenuFrame(source, targetRect, progress)
         frameClip = frame
-        radiusPx = (source.height / 2) + (22.dp.toPx() - source.height / 2) * progress
+        radiusPx = (source.height / 2) + (menuCornerRadius.toPx() - source.height / 2) * progress
         val sourceIsCircle = state.sourceShape == ContinuousPillShape && source.width == source.height
         cornerSmoothing = if (sourceIsCircle) progress else 1f
         val panelWidth = frame.width.roundToInt().coerceAtLeast(1)

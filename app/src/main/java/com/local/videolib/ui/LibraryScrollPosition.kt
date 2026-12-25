@@ -53,30 +53,42 @@ internal class LibraryScrollPosition(
         list.requestScrollToItem(0)
     }
 
-    fun <T> changeView(fromMode: Int, toMode: Int, headerHeight: Int, items: List<T>, idOf: (T) -> Any) {
+    fun <T> changeView(
+        fromMode: Int,
+        toMode: Int,
+        headerHeight: Int,
+        items: List<T>,
+        itemIndices: Map<Any, Int>? = null,
+        idOf: (T) -> Any,
+    ) {
         if (fromMode == toMode) return
         fun resolve(anchor: Anchor): Anchor? {
+            if (itemIndices != null) return itemIndices[anchor.id]?.let { Anchor(anchor.id, it) }
             if (items.getOrNull(anchor.index - 1)?.let(idOf) == anchor.id) return anchor
             val index = items.indexOfFirst { idOf(it) == anchor.id }
             return if (index >= 0) Anchor(anchor.id, index + 1) else null
         }
-        val anchor = restoredAnchor?.let(::resolve) ?: visibleAnchor(fromMode, headerHeight)?.let(::resolve)
+        val anchor = restoredAnchor?.let(::resolve) ?: visibleAnchor(fromMode, headerHeight, itemIndices)?.let(::resolve)
         restoredAnchor = anchor
         val index = anchor?.index ?: 0
         val offset = if (anchor != null) -headerHeight else 0
         if (toMode == 2) list.requestScrollToItem(index, offset) else gridFor(toMode).requestScrollToItem(index, offset)
     }
 
-    private fun visibleAnchor(mode: Int, headerHeight: Int): Anchor? {
+    private fun visibleAnchor(mode: Int, headerHeight: Int, itemIndices: Map<Any, Int>?): Anchor? {
         // Index zero is the title spacer. Leave the true start of the page at index zero.
         if (mode == 2) {
             if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return null
-            val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset + it.size > headerHeight }
+            val item = list.layoutInfo.visibleItemsInfo.firstOrNull {
+                it.index > 0 && it.offset + it.size > headerHeight && (itemIndices == null || it.key in itemIndices)
+            }
             return item?.let { Anchor(it.key, it.index) }
         }
         val grid = gridFor(mode)
         if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) return null
-        val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 && it.offset.y + it.size.height > headerHeight }
+        val item = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+            it.index > 0 && it.offset.y + it.size.height > headerHeight && (itemIndices == null || it.key in itemIndices)
+        }
         return item?.let { Anchor(it.key, it.index) }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
@@ -26,6 +27,8 @@ import com.local.videolib.R
 import com.local.videolib.data.PrefsStore
 import com.local.videolib.ui.components.GrayIndication
 import com.local.videolib.ui.components.ContinuousRoundedShape
+
+internal val LocalMonetColorsEnabled = staticCompositionLocalOf { false }
 
 private val ContinuousShapes = Shapes(
     extraSmall = ContinuousRoundedShape(4.dp),
@@ -84,6 +87,7 @@ fun VideoLibTheme(
         shapes = ContinuousShapes,
     ) {
         CompositionLocalProvider(
+            LocalMonetColorsEnabled provides monetEnabled,
             LocalIndication provides GrayIndication(colorScheme.onSurface),
             LocalRippleConfiguration provides null,
             content = content,

@@ -1,9 +1,9 @@
 package com.local.videolib.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,23 +27,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import com.local.videolib.R
 import com.local.videolib.data.FolderItem
 import com.local.videolib.data.VideoRepository
 import com.local.videolib.ui.components.ContinuousRoundedShape
+import com.local.videolib.ui.theme.LocalMonetColorsEnabled
 
-private val FolderRowCorner = 8.dp
+private const val FolderGridSidePaddingDp = 12
+private const val FolderGridGapDp = 8
+private val FolderCardCorner = 15.dp
+private val FolderRowCorner = 10.dp
+private val FolderCaptionGap = 4.dp
+private val FolderCaptionBottomPadding = 4.dp
 
 @Composable
 internal fun FoldersPane(
@@ -60,7 +71,14 @@ internal fun FoldersPane(
     onOpen: (FolderItem) -> Unit,
     onLongPress: (FolderItem) -> Unit,
 ) {
-    LibraryViewTransition(viewMode, active, FolderRowCorner, modifier.then(scroll.trackMovement)) { layout ->
+    LibraryViewTransition(
+        viewMode = viewMode,
+        active = active,
+        listCorner = FolderRowCorner,
+        modifier = modifier.then(scroll.trackMovement),
+        gridCorner = FolderCardCorner,
+        fadeOutCaptions = false,
+    ) { layout ->
         if (layout != 2) {
             FolderGrid(
                 folders = folders,
@@ -115,13 +133,13 @@ private fun FolderGrid(
         state = state,
         modifier = modifier,
         contentPadding = PaddingValues(
-            start = 16.dp,
+            start = FolderGridSidePaddingDp.dp,
             top = topPadding,
-            end = 16.dp,
+            end = FolderGridSidePaddingDp.dp,
             bottom = 12.dp + bottomPadding,
         ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(FolderGridGapDp.dp),
+        verticalArrangement = Arrangement.spacedBy(FolderGridGapDp.dp),
     ) {
         if (header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { header() }
@@ -144,7 +162,7 @@ private fun FolderGrid(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderCard(
-    columns: Int = 3,
+    columns: Int,
     folder: FolderItem,
     repository: VideoRepository,
     hidden: Boolean,
@@ -153,34 +171,35 @@ private fun FolderCard(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val coverSize = gridThumbPx(columns)
+    val coverSize = gridThumbPx(columns, FolderGridSidePaddingDp, FolderGridGapDp)
     val thumb by rememberVideoThumbnail(repository, folder.cover, coverSize)
+    val hasCover = folder.cover != null
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ContinuousRoundedShape(12.dp))
+            .aspectRatio(5f / 6f)
+            .clip(ContinuousRoundedShape(FolderCardCorner))
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .libraryCover(folder.id, 18.dp)
+                .matchParentSize()
+                .libraryCover(folder.id, FolderCardCorner)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
-            if (folder.cover == null) Icon(
-                painter = painterResource(R.drawable.ic_lucide_folder), contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(40.dp).align(Alignment.Center),
-            )
+            if (!hasCover) {
+                Box(Modifier.matchParentSize().padding(bottom = 44.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lucide_folder),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+            }
             thumb?.let {
-                Image(
-                    bitmap = it.asImageBitmap(),
-                    contentDescription = folder.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                FolderCoverImage(it, folder.name, Modifier.matchParentSize())
             }
             if (selectionMode) {
                 SelectionCircle(
@@ -202,22 +221,37 @@ private fun FolderCard(
                 }
             }
         }
-        Column(Modifier.libraryCaption(besideCover = false)) {
-            Text(
-                text = folder.name,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
-            )
-            Text(
-                text = folder.count.toString(),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
-            )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 8.dp, bottom = FolderCaptionBottomPadding),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.libraryFolderCaption(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(FolderCaptionGap),
+            ) {
+                Text(
+                    text = folder.name,
+                    color = if (hasCover) Color.White else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = folder.count.toString(),
+                    color = if (hasCover) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -237,6 +271,19 @@ private fun FolderRows(
     onOpen: (FolderItem) -> Unit,
     onLongPress: (FolderItem) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val monetEnabled = LocalMonetColorsEnabled.current
+    val nameColor = if (monetEnabled) colors.primary else colors.onSurface
+    val countColor = if (monetEnabled) {
+        val canvas = if (isSystemInDarkTheme()) colors.surface else colorResource(R.color.library_light_canvas)
+        remember(colors.primary, colors.onSurfaceVariant, canvas) {
+            // Soften the count against the actual canvas while keeping small text readable.
+            val minimumAlpha = ColorUtils.calculateMinimumAlpha(colors.primary.toArgb(), canvas.toArgb(), 4.5f)
+            if (minimumAlpha < 0) colors.onSurfaceVariant
+            else colors.primary.copy(alpha = maxOf(0.62f, minimumAlpha / 255f)).compositeOver(canvas)
+        }
+    } else colors.onSurfaceVariant
+
     LazyColumn(
         state = state,
         modifier = modifier,
@@ -252,6 +299,8 @@ private fun FolderRows(
                 selectionMode = selectionMode,
                 selected = folder.id in selectedIds,
                 hidden = folder.id in hiddenIds,
+                nameColor = nameColor,
+                countColor = if (folder.id in hiddenIds) colors.primary else countColor,
                 onOpen = { onOpen(folder) },
                 onLongPress = { onLongPress(folder) },
             )
@@ -267,6 +316,8 @@ private fun FolderRow(
     selectionMode: Boolean,
     selected: Boolean,
     hidden: Boolean,
+    nameColor: Color,
+    countColor: Color,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -276,12 +327,12 @@ private fun FolderRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
-            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(68.dp)
                 .libraryCover(folder.id, FolderRowCorner)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
@@ -291,12 +342,7 @@ private fun FolderRow(
                 modifier = Modifier.size(28.dp).align(Alignment.Center),
             )
             thumb?.let {
-                Image(
-                    bitmap = it.asImageBitmap(),
-                    contentDescription = folder.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                FolderCoverImage(it, folder.name, Modifier.matchParentSize())
             }
             if (selectionMode) {
                 SelectionCircle(
@@ -305,26 +351,29 @@ private fun FolderRow(
                 )
             }
         }
-        Column(
-            modifier = Modifier.weight(1f).libraryCaption().padding(start = 12.dp, end = 16.dp),
-        ) {
-            Text(
-                text = folder.name,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = (if (hidden) "已隐藏 · " else "") + folder.count.toString(),
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (hidden) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+        Box(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp)) {
+            Column(
+                modifier = Modifier.libraryFolderCaption(),
+                verticalArrangement = Arrangement.spacedBy(FolderCaptionGap),
+            ) {
+                Text(
+                    text = folder.name,
+                    color = nameColor,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = (if (hidden) "已隐藏 · " else "") + folder.count.toString(),
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = countColor,
+                )
+            }
         }
     }
 }

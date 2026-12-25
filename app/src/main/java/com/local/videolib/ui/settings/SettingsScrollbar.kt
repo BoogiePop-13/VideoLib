@@ -1,5 +1,6 @@
 package com.local.videolib.ui.settings
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,6 +12,12 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import androidx.recyclerview.widget.RecyclerView
+import com.local.videolib.R
+import com.local.videolib.ui.components.ScrollbarGrip
+import com.local.videolib.ui.components.ScrollbarGripFeedback
+import com.local.videolib.ui.components.ScrollbarIdleDelayMillis
+import com.local.videolib.ui.components.fixedScrollbarThumbLength
+import com.local.videolib.ui.components.scrollbarDragFraction
 import kotlin.math.roundToInt
 
 /** Measures the painted thumb once per binding so card edges follow its visible contour. */
@@ -19,8 +26,10 @@ internal fun RecyclerView.applySettingsScrollbarStyle(accentColor: Int): Int {
     val scrollbar = current as? SettingsScrollbarThumb ?: SettingsScrollbarThumb(this, current.mutate())
     val thumb = scrollbar.thumb
     thumb.setTint(accentColor)
+    scrollbar.accentColor = accentColor
     if (current !== scrollbar) verticalScrollbarThumbDrawable = scrollbar
     isScrollbarFadingEnabled = true
+    scrollBarDefaultDelayBeforeFade = ScrollbarIdleDelayMillis
     val width = verticalScrollbarWidth
     if (width <= 0) return 0
 
@@ -43,9 +52,7 @@ internal fun RecyclerView.applySettingsScrollbarStyle(accentColor: Int): Int {
     val peakAlpha = pixels.maxOf { Color.alpha(it) }
     if (peakAlpha == 0) return 0
     // Half-coverage locates the optical edge through the anti-aliased fringe.
-    val scrollbarOnLeft = verticalScrollbarPosition == View.SCROLLBAR_POSITION_LEFT ||
-        (verticalScrollbarPosition == View.SCROLLBAR_POSITION_DEFAULT && layoutDirection == View.LAYOUT_DIRECTION_RTL)
-    return if (scrollbarOnLeft) {
+    return if (isScrollbarOnLeft()) {
         pixels.indexOfLast { Color.alpha(it) * 2 >= peakAlpha } + 1
     } else {
         width - pixels.indexOfFirst { Color.alpha(it) * 2 >= peakAlpha }
@@ -68,6 +75,7 @@ internal fun RecyclerView.attachSettingsScrollbarDrag(): AutoCloseable {
     addOnItemTouchListener(drag)
     return AutoCloseable {
         drag.finish()
+        scrollbar.clearGrip()
         removeOnItemTouchListener(drag)
         removeOnScrollListener(firstScroll)
         scrollbar.userScrolled = false
@@ -84,28 +92,30 @@ private class SettingsScrollbarDrag(
     private var trackTop = 0
     private var travel = 0
     private var wasFading = true
-
     override fun onInterceptTouchEvent(rv: RecyclerView, event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_DOWN || !event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
             return false
         }
         if (!scrollbar.isThumbVisible()) return false
-        val bounds = scrollbar.thumb.bounds
+        val bounds = scrollbar.logicalBounds
         val edgeSlop = 12 * density
-        val verticalSlop = 4 * density
+        val verticalSlop = 6 * density
         if (event.x < bounds.left - edgeSlop || event.x > bounds.right + edgeSlop ||
             event.y < bounds.top - verticalSlop || event.y > bounds.bottom + verticalSlop) return false
 
-        trackTop = list.paddingTop
-        travel = list.height - trackTop - list.paddingBottom - bounds.height()
-        if (travel <= 0 || !list.canScrollVertically(-1) && !list.canScrollVertically(1)) return false
+        val trackHeight = list.height - list.paddingTop - list.paddingBottom
+        if (trackHeight <= bounds.height() || !list.canScrollVertically(-1) && !list.canScrollVertically(1)) return false
         pointerId = event.getPointerId(0)
+        trackTop = list.paddingTop
+        travel = trackHeight - bounds.height()
         grabFromTop = event.y - bounds.top
         wasFading = list.isScrollbarFadingEnabled
         if (wasFading) list.isScrollbarFadingEnabled = false
         list.invalidate()
         list.stopScroll()
         list.parent?.requestDisallowInterceptTouchEvent(true)
+        scrollbar.setGrabbed(true)
+        list.performHapticFeedback(ScrollbarGripFeedback)
         return true
     }
 
@@ -140,6 +150,7 @@ private class SettingsScrollbarDrag(
     fun finish() {
         if (pointerId == MotionEvent.INVALID_POINTER_ID) return
         pointerId = MotionEvent.INVALID_POINTER_ID
+        scrollbar.setGrabbed(false)
         if (wasFading) list.isScrollbarFadingEnabled = true
         list.invalidate()
         list.parent?.requestDisallowInterceptTouchEvent(false)
@@ -152,25 +163,58 @@ private class SettingsScrollbarThumb(private val list: RecyclerView, val thumb: 
     // Preserve the measured thumb width for card alignment even before the first swipe.
     var userScrolled = false
     private var visibleUntil = 0L
+    private val lengthPx = list.resources.getDimension(R.dimen.settings_scrollbar_thumb_length)
+    private val activeThumb = ScrollbarGrip(list.resources)
+    var accentColor: Int = Color.TRANSPARENT
+    val logicalBounds = Rect()
+    private var grip = 0f
+    private var gripAnimator: ValueAnimator? = null
+
+    fun setGrabbed(grabbed: Boolean) {
+        gripAnimator?.cancel()
+        gripAnimator = ValueAnimator.ofFloat(grip, if (grabbed) 1f else 0f).apply {
+            duration = 120L
+            addUpdateListener {
+                grip = it.animatedValue as Float
+                list.invalidate()
+            }
+            start()
+        }
+    }
+
+    fun clearGrip() {
+        gripAnimator?.cancel()
+        gripAnimator = null
+        grip = 0f
+    }
 
     fun isThumbVisible(): Boolean =
-        userScrolled && list.isVerticalScrollBarEnabled && !thumb.bounds.isEmpty && SystemClock.uptimeMillis() < visibleUntil
+        userScrolled && list.isVerticalScrollBarEnabled && !logicalBounds.isEmpty && SystemClock.uptimeMillis() < visibleUntil
 
     override fun draw(canvas: Canvas) {
         if (!userScrolled) return
         val height = list.height
         val trackHeight = height - list.paddingTop - list.paddingBottom
-        if (trackHeight <= 0) return
-        val scale = trackHeight.toFloat() / height
         val original = bounds
-        val top = list.paddingTop + (original.top * scale).roundToInt()
-        val bottom = list.paddingTop + (original.bottom * scale).roundToInt()
-        thumb.setBounds(original.left, top, original.right, bottom)
+        val length = fixedScrollbarThumbLength(trackHeight.toFloat(), lengthPx).roundToInt()
+        if (length <= 0) return
+        val progress = scrollbarDragFraction(original.top.toFloat(), (height - original.height()).toFloat(), 0f)
+        val top = list.paddingTop + (progress * (trackHeight - length)).roundToInt()
+        logicalBounds.set(original.left, top, original.right, top + length)
         // The platform stops drawing once a fade finishes, leaving the drawable's old bounds intact.
         val alpha = thumb.alpha
         val visibleFor = if (alpha == 255) maxOf(list.scrollBarDefaultDelayBeforeFade, 750).toLong()
             else list.scrollBarFadeDuration.toLong() * alpha / 255
         visibleUntil = SystemClock.uptimeMillis() + visibleFor
-        thumb.draw(canvas)
+        if (grip > 0f) {
+            activeThumb.draw(canvas, logicalBounds, grip, accentColor, alpha)
+        } else {
+            thumb.bounds = logicalBounds
+            thumb.draw(canvas)
+        }
     }
 }
+
+private fun RecyclerView.isScrollbarOnLeft(): Boolean =
+    verticalScrollbarPosition == View.SCROLLBAR_POSITION_LEFT ||
+        (verticalScrollbarPosition == View.SCROLLBAR_POSITION_DEFAULT && layoutDirection == View.LAYOUT_DIRECTION_RTL)

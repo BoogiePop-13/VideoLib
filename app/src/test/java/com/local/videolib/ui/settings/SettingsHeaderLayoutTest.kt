@@ -1,6 +1,8 @@
 package com.local.videolib.ui.settings
 
+import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.LayoutInflater
@@ -23,6 +25,7 @@ import androidx.core.view.descendants
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.local.videolib.R
+import com.local.videolib.ui.components.ScrollbarGripFeedback
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,9 +36,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w412dp-h892dp-port")
@@ -103,6 +108,22 @@ class SettingsHeaderLayoutTest {
         assertEquals(-root.appBarLayout.totalScrollRange, root.appBarLayout.top)
         assertFirstRowFollowsHeader()
         assertEquals(0f, glass.pillFraction, 0f)
+    }
+
+    @Test fun expandedHeightUsesTheSharedScaleAndKeepsTheFirstRowAttached() {
+        val compactInset = list.paddingTop
+        root.setExpanded(true, false)
+        layoutWindow()
+        val shorterHeight = root.appBarLayout.height
+        assertFirstRowFollowsHeader()
+
+        root.appBarLayout.seslSetCustomHeightProportion(false, 0f)
+        layoutWindow()
+        assertEquals(root.appBarLayout.height * 0.85f, shorterHeight.toFloat(), 1f)
+        root.setExpanded(false, false)
+        layoutWindow()
+        assertEquals(compactInset, list.paddingTop)
+        assertFirstRowFollowsHeader()
     }
 
     @Test fun compactTitleStartsOutsideTheBackCircleWithSpacing() {
@@ -182,8 +203,7 @@ class SettingsHeaderLayoutTest {
             thumb.setBounds(0, 0, width, thumbHeight)
             thumb.draw(Canvas(bitmap))
             val center = width / 2
-            val trackHeight = list.height - list.paddingTop - list.paddingBottom
-            val halfThumb = thumbHeight * trackHeight / list.height / 2
+            val halfThumb = list.resources.getDimensionPixelSize(R.dimen.settings_scrollbar_thumb_length) / 2
             val accent = list.context.getColor(R.color.settings_accent) and 0x00ffffff
             assertEquals(0, Color.alpha(bitmap.getPixel(center, list.paddingTop - 1)))
             assertEquals(accent, bitmap.getPixel(center, list.paddingTop + halfThumb) and 0x00ffffff)
@@ -192,6 +212,57 @@ class SettingsHeaderLayoutTest {
             thumb.draw(Canvas(bitmap))
             assertEquals(accent, bitmap.getPixel(center, list.height - list.paddingBottom - halfThumb) and 0x00ffffff)
             assertEquals(0, Color.alpha(bitmap.getPixel(center, list.height - list.paddingBottom)))
+            assertTrue(list.isScrollbarFadingEnabled)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test fun settingsThumbKeepsItsLengthAndDragsOnTheFirstMove() {
+        dragSettingsList()
+        list.scrollBy(0, -list.computeVerticalScrollRange())
+        val wrapper = requireNotNull(list.verticalScrollbarThumbDrawable) as DrawableWrapper
+        val thumb = requireNotNull(wrapper.drawable)
+        val bitmap = Bitmap.createBitmap(list.width, list.height, Bitmap.Config.ARGB_8888)
+        val width = list.verticalScrollbarWidth
+        val canvas = Canvas(bitmap)
+        try {
+            wrapper.alpha = 255
+            wrapper.setBounds(list.width - width, 0, list.width, 60)
+            wrapper.draw(canvas)
+            val normal = Rect(thumb.bounds)
+            val expected = list.resources.getDimensionPixelSize(R.dimen.settings_scrollbar_thumb_length)
+            assertEquals(expected, normal.height())
+
+            var started = SystemClock.uptimeMillis()
+            fun touch(action: Int, y: Float) {
+                val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, normal.exactCenterX(), y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { list.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            val center = normal.exactCenterY()
+            val destination = (list.height - list.paddingBottom).toFloat()
+            touch(MotionEvent.ACTION_DOWN, center)
+            assertEquals(ScrollbarGripFeedback, shadowOf(list).lastHapticFeedbackPerformed())
+            assertFalse(list.canScrollVertically(-1))
+            assertTrue(list.canScrollVertically(1))
+            shadowOf(Looper.getMainLooper()).idleFor(160L, TimeUnit.MILLISECONDS)
+            bitmap.eraseColor(Color.TRANSPARENT)
+            wrapper.draw(canvas)
+            val outset = list.resources.getDimensionPixelSize(R.dimen.settings_scrollbar_grab_outset)
+            val paintedWidth = (0 until bitmap.width).count { x -> Color.alpha(bitmap.getPixel(x, normal.centerY())) >= 128 }
+            assertEquals(list.resources.getDimension(R.dimen.settings_scrollbar_grab_width), paintedWidth.toFloat(), 1f)
+            assertEquals(255, Color.alpha(bitmap.getPixel(normal.centerX(), normal.top - outset + 1)))
+            assertEquals(255, Color.alpha(bitmap.getPixel(normal.centerX(), normal.bottom + outset - 2)))
+            touch(MotionEvent.ACTION_UP, center)
+            assertFalse(list.canScrollVertically(-1))
+
+            wrapper.draw(canvas)
+            started = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, center)
+            touch(MotionEvent.ACTION_MOVE, destination)
+            touch(MotionEvent.ACTION_UP, destination)
+            assertFalse(list.canScrollVertically(1))
             assertTrue(list.isScrollbarFadingEnabled)
         } finally {
             bitmap.recycle()
@@ -242,6 +313,36 @@ class SettingsHeaderLayoutTest {
         list.stopNestedScroll(ViewCompat.TYPE_TOUCH)
     }
 
+    @Test fun listReturningToTheTopOnlyExpandsOnAFreshTouchScroll() {
+        val initial = headerBottom()
+        list.scrollBy(0, 240)
+        assertTrue(list.canScrollVertically(-1))
+        assertTrue(list.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_TOUCH))
+
+        list.scrollBy(0, -240)
+        assertFalse(list.canScrollVertically(-1))
+        val consumed = IntArray(2)
+        list.dispatchNestedScroll(0, -240, 0, -72, null, ViewCompat.TYPE_TOUCH, consumed)
+        assertEquals(0, consumed[1])
+        list.stopNestedScroll(ViewCompat.TYPE_TOUCH)
+        layoutWindow()
+        assertEquals(initial, headerBottom())
+
+        assertTrue(list.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_NON_TOUCH))
+        list.dispatchNestedScroll(0, 0, 0, -72, null, ViewCompat.TYPE_NON_TOUCH, consumed)
+        assertEquals(0, consumed[1])
+        list.stopNestedScroll(ViewCompat.TYPE_NON_TOUCH)
+        layoutWindow()
+        assertEquals(initial, headerBottom())
+
+        assertTrue(list.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_TOUCH))
+        list.dispatchNestedScroll(0, 0, 0, -72, null, ViewCompat.TYPE_TOUCH, consumed)
+        assertEquals(-72, consumed[1])
+        list.stopNestedScroll(ViewCompat.TYPE_TOUCH)
+        layoutWindow()
+        assertTrue(headerBottom() > initial)
+    }
+
     @Test fun expandingAndPushingUpRestoresTheEntryPosition() {
         val initialBottom = headerBottom()
         root.setExpanded(true, false)
@@ -262,6 +363,27 @@ class SettingsHeaderLayoutTest {
         }
         list.stopNestedScroll(ViewCompat.TYPE_TOUCH)
         assertEquals(initialBottom, firstRowTop())
+        assertEquals(0f, glass.pillFraction, 0f)
+    }
+
+    @Test fun compactTitleFadesInTheFirstTwelveDpAndBackSurfaceKeepsItsOwnProgress() {
+        val title = root.toolbar.children.filterIsInstance<TextView>().single { it.text == "设置" }
+        val fadeDistance = root.resources.getDimensionPixelSize(R.dimen.settings_compact_title_fade_distance)
+        assertEquals(255, Color.alpha(title.currentTextColor))
+
+        list.scrollBy(0, fadeDistance / 2)
+        layoutWindow()
+        assertTrue(Color.alpha(title.currentTextColor) in 1..254)
+        val startingSurface = glass.pillFraction
+
+        list.scrollBy(0, fadeDistance)
+        layoutWindow()
+        assertEquals(0, Color.alpha(title.currentTextColor))
+        assertTrue(glass.pillFraction > startingSurface && glass.pillFraction < 1f)
+
+        list.scrollBy(0, -(fadeDistance + fadeDistance / 2))
+        layoutWindow()
+        assertEquals(255, Color.alpha(title.currentTextColor))
         assertEquals(0f, glass.pillFraction, 0f)
     }
 

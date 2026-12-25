@@ -149,12 +149,21 @@ class LibraryViewModel(
     )
         private set
 
+    internal var groupFolderVideosByDate by mutableStateOf(prefs.groupFolderVideosByDate)
+        private set
+
+    internal fun setFolderDateGrouping(enabled: Boolean) {
+        groupFolderVideosByDate = enabled
+        prefs.groupFolderVideosByDate = enabled
+    }
+
     private val videoSearch = LibrarySearch(state, "video_query")
     private val folderSearch = LibrarySearch(state, "folder_query")
     private val insideSearch = LibrarySearch(state, "inside_query")
 
-    internal fun searchFor(tab: Int): LibrarySearch = when {
-        currentFolder != null -> insideSearch
+    // Both pages are drawn during navigation. Each keeps its own query until it leaves.
+    internal fun searchFor(tab: Int, inFolder: Boolean = currentFolder != null): LibrarySearch = when {
+        inFolder -> insideSearch
         tab == 1 -> folderSearch
         else -> videoSearch
     }

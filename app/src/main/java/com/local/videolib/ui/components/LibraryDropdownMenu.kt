@@ -2,6 +2,9 @@ package com.local.videolib.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.MutableTransitionState
@@ -10,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
@@ -28,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -35,19 +40,23 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.local.videolib.R
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
-private val MenuCornerRadius = 22.dp
 private val MenuContentInset = 8.dp
+private val AboveMenuGap = 12.dp
+internal val LibraryMoreMenuWidth = 155.dp
 
 @Composable
 internal fun LibraryDropdownMenu(
@@ -61,13 +70,18 @@ internal fun LibraryDropdownMenu(
     aboveAnchor: Boolean = false,
     anchorTopPx: Int? = null,
     morphState: PillMenuMorphState? = null,
+    menuWidth: Dp? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val fixedWidth = menuWidth?.let { Modifier.width(it) }
+    val contentWidth = fixedWidth ?: Modifier.width(IntrinsicSize.Max)
     if (morphState != null && hazeState != null) {
-        PillMenuMorphPopup(morphState, expanded, onDismissRequest, hazeState, aboveAnchor, shadowElevation, content)
+        PillMenuMorphPopup(
+            morphState, expanded, onDismissRequest, hazeState, aboveAnchor, shadowElevation, contentWidth, content,
+        )
         return
     }
-    val shape = ContinuousRoundedShape(MenuCornerRadius)
+    val shape = ContinuousRoundedShape(dimensionResource(R.dimen.library_popup_corner_radius))
     val background = if (hazeState != null) {
         // Material3 的 modifier 包含完整菜单内容；前景绘制在 Haze 模糊之后。
         Modifier
@@ -82,9 +96,14 @@ internal fun LibraryDropdownMenu(
         expandedState.targetState = expanded
         if (expandedState.currentState || expandedState.targetState) {
             val density = LocalDensity.current
-            val positionProvider = remember(density) {
-                with(density) { AbovePillMenuPositionProvider(12.dp.roundToPx(), 8.dp.roundToPx()) }
+            val shadowPadding = shadowElevation * 2
+            val bottomShadowPadding = minOf(shadowPadding, AboveMenuGap)
+            val positionProvider = remember(density, shadowPadding) {
+                with(density) {
+                    AbovePillMenuPositionProvider(AboveMenuGap.roundToPx(), 8.dp.roundToPx(), shadowPadding.roundToPx())
+                }
             }
+            val dismiss by rememberUpdatedState(onDismissRequest)
             val safeTop = WindowInsets.safeDrawing.getTop(density)
             val limit = anchorTopPx?.let { top ->
                 with(density) { positionProvider.availableHeight(top, safeTop).toDp() }
@@ -99,29 +118,55 @@ internal fun LibraryDropdownMenu(
                 onDismissRequest = onDismissRequest,
                 properties = PopupProperties(focusable = expanded),
             ) {
-                Surface(
-                    modifier = Modifier.heightIn(max = limit).graphicsLayer {
+                // The popup window and animated alpha layer both need room for the rounded shadow.
+                Box(
+                    Modifier.graphicsLayer {
                         scaleX = scale
                         scaleY = scale
                         this.alpha = alpha
-                        transformOrigin = TransformOrigin(if (rtl) 0f else 1f, 1f)
-                    },
-                    shape = shape,
-                    color = if (hazeState != null) Color.Transparent else containerColor,
-                    tonalElevation = 0.dp,
-                    shadowElevation = shadowElevation,
-                    border = border,
+                        val side = shadowPadding.toPx() / size.width.coerceAtLeast(1f)
+                        val bottom = bottomShadowPadding.toPx() / size.height.coerceAtLeast(1f)
+                        transformOrigin = TransformOrigin(if (rtl) side else 1f - side, 1f - bottom)
+                    }.pointerInput(shadowPadding, bottomShadowPadding) {
+                        val paddingPx = shadowPadding.roundToPx()
+                        val bottomPaddingPx = bottomShadowPadding.roundToPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val (x, y) = down.position
+                            if (x < paddingPx || x >= size.width - paddingPx ||
+                                y < paddingPx || y >= size.height - bottomPaddingPx
+                            ) {
+                                down.consume()
+                                waitForUpOrCancellation()?.let { up ->
+                                    up.consume()
+                                    dismiss()
+                                }
+                            }
+                        }
+                    }.padding(
+                        start = shadowPadding, top = shadowPadding,
+                        end = shadowPadding, bottom = bottomShadowPadding,
+                    ),
                 ) {
-                    Column(
-                        modifier = background.padding(vertical = MenuContentInset)
-                            .width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
-                        content = content,
-                    )
+                    Surface(
+                        modifier = Modifier.heightIn(max = limit),
+                        shape = shape,
+                        color = if (hazeState != null) Color.Transparent else containerColor,
+                        tonalElevation = 0.dp,
+                        shadowElevation = shadowElevation,
+                        border = border,
+                    ) {
+                        Column(
+                            modifier = background.padding(vertical = MenuContentInset)
+                                .then(contentWidth).verticalScroll(rememberScrollState()),
+                            content = content,
+                        )
+                    }
                 }
             }
         }
     } else DropdownMenu(
-        modifier = background,
+        modifier = background.then(fixedWidth ?: Modifier),
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = offset,
@@ -158,20 +203,21 @@ internal fun LibraryDropdownMenuItem(
         else -> MaterialTheme.colorScheme.onSurface
     })
     val feedbackColor = if (pillStyle) Color.Black else MaterialTheme.colorScheme.onSurface
+    val itemCornerRadius = dimensionResource(R.dimen.library_popup_corner_radius) - MenuContentInset
     DropdownMenuItem(
         enabled = enabled && inputEnabled,
         interactionSource = interactions,
         modifier = Modifier.height(44.dp)
             .indication(interactions, GrayIndication(
                 color = feedbackColor,
-                shape = ContinuousRoundedShape(MenuCornerRadius - MenuContentInset),
+                shape = ContinuousRoundedShape(itemCornerRadius),
                 horizontalInset = MenuContentInset,
             ))
             .drawWithCache {
                 val inset = MenuContentInset.toPx()
                 val selectionPath = continuousRoundedPath(
                     Rect(inset, 0f, size.width - inset, size.height),
-                    (MenuCornerRadius - MenuContentInset).toPx(),
+                    itemCornerRadius.toPx(),
                 )
                 onDrawBehind {
                     val color = selectionColor.value

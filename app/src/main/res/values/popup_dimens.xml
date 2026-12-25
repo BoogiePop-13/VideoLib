@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="library_popup_corner_radius">26dp</dimen>
+    <item type="dimen" name="sesl_dialog_background_corner_radius">@dimen/library_popup_corner_radius</item>
+    <item type="dimen" name="sesl_menu_popup_corner_radius">@dimen/library_popup_corner_radius</item>
+</resources>

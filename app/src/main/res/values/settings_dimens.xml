@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="settings_edge_fog_feather">12dp</dimen>
+    <dimen name="settings_compact_title_fade_distance">12dp</dimen>
     <dimen name="settings_back_diameter">48dp</dimen>
     <dimen name="settings_back_icon_size">24dp</dimen>
     <dimen name="settings_title_back_spacing">8dp</dimen>
     <dimen name="settings_content_bottom_spacing">24dp</dimen>
+    <dimen name="library_top_tools_width">116dp</dimen>
+    <dimen name="settings_scrollbar_thumb_length">58dp</dimen>
+    <dimen name="settings_scrollbar_grab_width">8dp</dimen>
+    <dimen name="settings_scrollbar_grab_outset">6dp</dimen>
 </resources>

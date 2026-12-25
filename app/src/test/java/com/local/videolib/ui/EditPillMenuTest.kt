@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,9 +79,10 @@ class EditPillMenuTest {
     @Test fun limitedSpaceScrollsTheMenuInsteadOfCoveringTheEditor() {
         open(ManagementDialog.VideoMenu(listOf(first)), compact = true)
         val room = compose.onNodeWithTag("editor").getUnclippedBoundsInRoot().top - 12.dp
-        val menu = compose.onNode(isPopup()).getUnclippedBoundsInRoot()
-        val menuHeight = menu.bottom - menu.top
-        assertTrue("Popup height $menuHeight, space above editor $room", menuHeight <= room)
+        val viewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val cardHeight = viewport.bottom - viewport.top + 16.dp
+        assertTrue("Menu card height $cardHeight, space above editor $room", cardHeight <= room)
         compose.onNodeWithText("视频详情").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(ManagementDialog.VideoDetails(first), manager.dialog) }
     }

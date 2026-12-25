@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.progressSemantics
@@ -49,6 +50,7 @@ internal fun VideosPane(
     header: @Composable () -> Unit,
     manageAccess: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    dateGroups: VideoDateGroups? = null,
     onOpen: (VideoItem) -> Unit,
     onLongPress: (VideoItem) -> Unit,
 ) {
@@ -70,6 +72,7 @@ internal fun VideosPane(
                 resumePositions = resumePositions,
                 state = scroll.gridFor(layout),
                 header = header,
+                dateGroups = dateGroups,
                 modifier = Modifier.fillMaxSize(),
                 topPadding = 0.dp,
                 bottomPadding = 118.dp,
@@ -84,6 +87,7 @@ internal fun VideosPane(
                 resumePositions = resumePositions,
                 state = scroll.list,
                 header = header,
+                dateGroups = dateGroups,
                 selectionMode = selecting,
                 modifier = Modifier.fillMaxSize(),
                 topPadding = 0.dp,
@@ -107,6 +111,7 @@ private fun VideoList(
     resumePositions: Map<String, Long>,
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
+    dateGroups: VideoDateGroups? = null,
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
     onClick: (VideoItem) -> Unit,
@@ -120,16 +125,24 @@ private fun VideoList(
         if (header != null) {
             item { header() }
         }
-        items(items, key = { it.uriString }) { item ->
-            VideoListRow(
-                item = item,
-                resumeMs = resumePositions[item.uriString] ?: 0L,
-                repository = repository,
-                selected = selection.contains(item.uriString),
-                selectionMode = selectionMode,
-                onClick = { onClick(item) },
-                onLongClick = { onLongClick(item) },
-            )
+        fun LazyListScope.videoRows(videos: List<VideoItem>) {
+            items(videos, key = { it.uriString }) { item ->
+                VideoListRow(
+                    item = item,
+                    resumeMs = resumePositions[item.uriString] ?: 0L,
+                    repository = repository,
+                    selected = selection.contains(item.uriString),
+                    selectionMode = selectionMode,
+                    onClick = { onClick(item) },
+                    onLongClick = { onLongClick(item) },
+                )
+            }
+        }
+        if (dateGroups == null) {
+            videoRows(items)
+        } else for ((date, videos) in dateGroups.sections) {
+            item(key = videoDayHeadingKey(date)) { VideoDayHeading(date, Modifier.padding(horizontal = 16.dp)) }
+            videoRows(videos)
         }
     }
 }

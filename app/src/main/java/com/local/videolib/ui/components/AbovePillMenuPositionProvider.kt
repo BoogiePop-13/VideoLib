@@ -10,9 +10,13 @@ import androidx.compose.ui.window.PopupPositionProvider
 internal class AbovePillMenuPositionProvider(
     private val gap: Int,
     private val margin: Int,
+    private val shadowPadding: Int = 0,
 ) : PopupPositionProvider {
+    private val windowMargin = (margin - shadowPadding).coerceAtLeast(0)
+    private val bottomShadowPadding = minOf(shadowPadding, gap)
+
     fun availableHeight(anchorTop: Int, safeTop: Int): Int =
-        (anchorTop - gap - maxOf(safeTop, margin)).coerceAtLeast(0)
+        (anchorTop - gap - maxOf(safeTop, margin, shadowPadding)).coerceAtLeast(0)
 
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -21,13 +25,16 @@ internal class AbovePillMenuPositionProvider(
         popupContentSize: IntSize,
     ): IntOffset {
         val alignedX = if (layoutDirection == LayoutDirection.Ltr) {
-            anchorBounds.right - popupContentSize.width
+            anchorBounds.right - popupContentSize.width + shadowPadding
         } else {
-            anchorBounds.left
+            anchorBounds.left - shadowPadding
         }
         return IntOffset(
-            x = alignedX.coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)),
-            y = (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(margin),
+            x = alignedX.coerceIn(
+                windowMargin,
+                (windowSize.width - popupContentSize.width - windowMargin).coerceAtLeast(windowMargin),
+            ),
+            y = (anchorBounds.top - popupContentSize.height - gap + bottomShadowPadding).coerceAtLeast(windowMargin),
         )
     }
 }

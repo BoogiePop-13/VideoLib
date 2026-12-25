@@ -58,8 +58,17 @@ abstract class OneUiSettingsActivity(private val pageTitle: String) : AppCompatA
                 .replace(R.id.settings_container, createSettingsFragment())
                 .commitNow()
         }
+        applyPageTransitions()
+    }
+
+    protected open fun applyPageTransitions() {
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.slide_in_right, R.anim.slide_out_left)
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.slide_in_left, R.anim.slide_out_right)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        settingsLayout.updateExpandedHeight()
     }
 
     internal fun refreshAppearanceAfterSwitch(nightMode: Int? = null) {
