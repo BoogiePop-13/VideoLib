@@ -3,6 +3,7 @@ package com.local.videolib.data
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -11,6 +12,60 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PendingVideoCopyTest {
+    @Test fun stalledReadStopsBeforeAnotherAttemptAndDiscardsCopy() = runBlocking {
+        var reads = 0
+        var discarded = 0
+        val source = object : InputStream() {
+            override fun read(): Int = error("不应逐字节读取")
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                // 第二次返回文件结束，避免回归测试本身陷入死循环。
+                return if (++reads == 1) 0 else -1
+            }
+        }
+        val failure = runCatching {
+            copyPendingVideo(1, { source }, { ByteArrayOutputStream() },
+                { fail("不应发布副本") }, { discarded++ })
+        }.exceptionOrNull()
+        assertEquals(1, reads)
+        assertTrue(failure is IOException)
+        assertEquals(1, discarded)
+    }
+
+    @Test fun growingSourceIsRejectedBeforeWritingExcessData() = runBlocking {
+        val output = ByteArrayOutputStream()
+        var discarded = false
+        val failure = runCatching {
+            copyPendingVideo(2, { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }, { output },
+                { fail("不应发布副本") }, { discarded = true })
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(0, output.size())
+        assertTrue(discarded)
+    }
+
+    @Test fun discardFailureDoesNotReplaceCancellation() = runBlocking {
+        val cancel = CancellationException("取消复制")
+        val cleanup = IOException("清理失败")
+        val failure = runCatching {
+            copyPendingVideo(1, { throw cancel }, { ByteArrayOutputStream() },
+                { fail("不应发布副本") }, { throw cleanup })
+        }.exceptionOrNull()
+        assertSame(cancel, failure)
+        assertSame(cleanup, cancel.suppressed.single())
+    }
+
+    @Test fun commitCallbackFailureCannotDiscardPublishedVideo() = runBlocking {
+        var published = false
+        var discarded = false
+        val failure = runCatching {
+            copyPendingVideo(1, { ByteArrayInputStream(byteArrayOf(1)) }, { ByteArrayOutputStream() },
+                { published = true }, { discarded = true }, onCommitted = { error("记录进度失败") })
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertTrue(published)
+        assertFalse(discarded)
+    }
+
     @Test fun `copy reports byte progress and commits once after publication`() = runBlocking {
         val bytes = ByteArray(600_000) { (it % 127).toByte() }
         val progress = mutableListOf<Long>()

@@ -64,8 +64,9 @@ internal class LibraryProjectionBuilder(
             ?: run {
                 val videos = if (input.managedFolders.isEmpty()) input.videos
                     else LibraryLogic.withManagedFolders(input.videos, input.managedFolders)
-                Base(input.videos, input.managedFolders, videos, videos.groupBy { it.bucketId },
-                    LibraryLogic.folders(videos, true, emptySet(), input.managedFolders))
+                val byFolder = videos.groupBy { it.bucketId }
+                Base(input.videos, input.managedFolders, videos, byFolder,
+                    LibraryLogic.foldersFromGroups(byFolder, input.managedFolders))
                     .also { cachedBase = it }
             }
         val sorted = cachedSort?.takeIf { it.videos === base.videos && it.option == input.sort }?.rows

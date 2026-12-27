@@ -2,7 +2,7 @@
 
 Android 本地视频库，使用 Kotlin、Jetpack Compose 和 AndroidX Media3，界面参考三星视频库的使用习惯。无账号，不需要网络权限。
 
-当前版本为 **0.214**。界面、手势和组件参数见 [One UI 风格参考](docs/UI-REFERENCE.md)。
+当前版本为 **0.217**。界面、手势和组件参数见 [One UI 风格参考](docs/UI-REFERENCE.md)。
 
 ## 功能
 

@@ -44,24 +44,31 @@ object LibraryLogic {
         showHidden: Boolean,
         hiddenIds: Set<Long>,
         managed: List<ManagedFolder> = emptyList(),
-    ): List<FolderItem> = videos
-        .filter { showHidden || it.bucketId !in hiddenIds }
-        .groupBy { it.bucketId }
-        .map { (id, list) ->
-            val cover = list.maxByOrNull { it.dateModified } ?: list.first()
-            FolderItem(
+    ): List<FolderItem> = foldersFromGroups(
+        videos.groupBy { it.bucketId }, managed, if (showHidden) emptySet() else hiddenIds,
+    )
+
+    // 复用媒体库已有的分组，判断空目录时只查一次 ID，避免逐个扫描所有目录。
+    internal fun foldersFromGroups(
+        byFolder: Map<Long, List<VideoItem>>,
+        managed: List<ManagedFolder>,
+        excluded: Set<Long> = emptySet(),
+    ): List<FolderItem> = buildList {
+        for ((id, items) in byFolder) {
+            if (id in excluded) continue
+            add(FolderItem(
                 id = id,
-                name = list.firstOrNull { it.bucketName.isNotBlank() }?.bucketName ?: "未命名",
-                count = list.size,
-                cover = cover,
-            )
+                name = items.firstOrNull { it.bucketName.isNotBlank() }?.bucketName ?: "未命名",
+                count = items.size,
+                cover = items.maxByOrNull { it.dateModified },
+            ))
         }
-        .let { populated ->
-            populated + managed.filter { record -> populated.none { it.id == record.id } }
-                .filter { showHidden || it.id !in hiddenIds }
-                .map { FolderItem(it.id, it.name, 0, null, it.relativePath, it.volumeName) }
+        for (folder in managed) {
+            if (folder.id in byFolder || folder.id in excluded) continue
+            add(FolderItem(folder.id, folder.name, 0, null, folder.relativePath, folder.volumeName))
         }
-        .sortedBy { it.name.lowercase() }
+        sortBy { it.name.lowercase() }
+    }
 
     fun withManagedFolders(videos: List<VideoItem>, managed: List<ManagedFolder>): List<VideoItem> {
         val records = managed.associateBy { it.volumeName to it.relativePath.lowercase(java.util.Locale.ROOT) }

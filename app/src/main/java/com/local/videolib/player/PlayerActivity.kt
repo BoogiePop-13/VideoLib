@@ -361,6 +361,11 @@ abstract class PlaybackHostActivity(private val hasLibrary: Boolean) : AppCompat
             return
         }
         if (activityVisible) sendVisibility(false, exitReason)
+        // 返回列表会先断开控制器，等到 PlayerView 销毁时再解绑已经无法通知播放服务。
+        val controller = player
+        if (mediaKey.isNotEmpty() && controller?.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE) == true) {
+            controller.clearVideoSurface()
+        }
         disconnectPlayer()
         requestedOrientation = originalOrientation
         window.attributes = window.attributes.apply { screenBrightness = originalBrightness }

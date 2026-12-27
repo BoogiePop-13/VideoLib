@@ -3,14 +3,14 @@ title: One UI 风格 Android App 参考
 document_type: reusable_android_ui_reference
 design_reference: One UI 8.5
 reference_implementation: VideoLib
-baseline: "0.214"
-version_code: 214
+baseline: "0.217"
+version_code: 217
 language: zh-CN
 ---
 
 # One UI 风格 Android App 参考
 
-用于设计、实现或审查 One UI 风格的 Android 界面，尤其适合交给 AI 作为重构上下文。页面骨架、状态规则和验收手势可跨项目复用。组件名称、尺寸与依赖版本来自 VideoLib 0.214 的源码及资源，可按受众、布局和基础库调整。继承自 SESL 的样式以实际主题和设备为准。
+用于设计、实现或审查 One UI 风格的 Android 界面，尤其适合交给 AI 作为重构上下文。页面骨架、状态规则和验收手势可跨项目复用。组件名称、尺寸与依赖版本来自 VideoLib 0.217 的源码及资源，可按受众、布局和基础库调整。继承自 SESL 的样式以实际主题和设备为准。
 
 - [折叠大标题与拖动手感](#3-折叠大标题与拖动手感) · [设置页整体布局](#4-设置页整体布局) · [设置项点击去向](#设置项右侧样式与点击去向) · [关于页](#关于页) · [菜单、表单和对话框](#5-菜单表单和对话框) · [标题与列表的层级](#折叠后的标题与列表是否同层)
 - [颜色与材质](#2-颜色材质和轮廓) · [莫奈取色](#莫奈取色) · [手机顶部和底部](#手机顶部和底部怎么处理) · [媒体库组件](#6-案例组件与媒体库布局) · [底部导航药丸](#底部导航药丸的整体动画) · [上方工具药丸](#上方工具药丸的状态与菜单) · [跨层级页面转场](#跨层级页面转场) · [依赖](#9-依赖构建和图标来源)
@@ -145,7 +145,7 @@ One UI Design 和 SESL 提供原生标题、设置、关于及部分对话框。
 
 ### 文件夹内页的封面大标题
 
-普通浏览且文件夹有代表视频时，展开大标题会显示满宽封面。封面使用与文件夹卡片相同的本地视频缩略图，沿用仓库的缓存与异步加载。画面从状态栏后方铺到 AppBar 底边，第一行内容紧接其下。上沿的暗色渐变衬托系统图标。内页大封面、外部网格卡片和列表缩略图共用封面玻璃。从图片垂直中线开始只采样该张封面，模糊半径从 `0 dp` 渐强到下沿的 `20 dp`。同一区域铺一层黑色渐变，从中线完全透明过渡到底边 `20%` 不透明度，保留封面原有色彩。文件夹名用 `30 sp` 白色半粗体，视频数量用 `15 sp`，两行居中、相距 `4 dp`，数量行距封面底边 `22 dp`。 [共用封面玻璃](../app/src/main/java/com/local/videolib/ui/FolderCoverImage.kt)
+普通浏览且文件夹有代表视频时，展开大标题会显示满宽封面。封面使用与文件夹卡片相同的本地视频缩略图，沿用仓库的缓存与异步加载。画面从状态栏后方铺到 AppBar 底边，第一行内容紧接其下。上沿的暗色渐变衬托系统图标。内页大封面、外部网格卡片和列表缩略图共用封面玻璃。从图片垂直中线开始只采样该张封面，单层渐变模糊沿竖直方向等距设置 64 个控制点，按缓入曲线 `CubicBezierEasing(0.563f, 0f, 1f, 1f)` 计算各点的强度，相邻点之间按距离线性插值。模糊半径从中线的 `0 dp` 增加到整张封面高度 75% 处的约 `2 dp`，在下沿达到 `8 dp`。此半径只用于封面，工具按钮沿用 `20 dp`。同一区域铺一层黑色渐变，从中线完全透明过渡到底边 `20%` 不透明度，保留封面原有色彩。文件夹名用 `30 sp` 白色半粗体，视频数量用 `15 sp`，两行居中、相距 `4 dp`，数量行距封面底边 `22 dp`。 [共用封面玻璃](../app/src/main/java/com/local/videolib/ui/FolderCoverImage.kt)
 
 打开有封面的文件夹时直接展开，从播放器返回时恢复离开前的折叠状态。上推收拢后，重新从列表顶部下拉可让封面和返回圆面、右上工具药丸的背景随进度渐显。工具栏保持在状态栏下方的安全区域，展开空间在它下方增长。上推时标题文字先淡出，再由原生紧凑栏接回标题。展开时拖动右侧滑块，首次有效位移触发原生标题收拢动画，列表紧贴封面下沿，收完再定位到最新拖动位置。封面充分展开时状态栏用浅色图标，折叠后恢复当前主题。空文件夹默认紧凑，空文件夹、搜索和编辑状态采用原生纯色大标题。封面还未载入时使用同尺寸的主题色底，列表位置保持稳定。 [文件夹封面结构](../app/src/main/java/com/local/videolib/ui/FolderExpandedCover.kt)
 
@@ -522,4 +522,4 @@ d = round(p × W)
 | 回收站、搜索和文件操作确认 | `TrashScreen.kt`、`MediaManagementDialogs.kt`、`MediaActionDialogs.kt` | 单选多选、弹窗恢复层级、IME 和实际系统授权 |
 | 播放页布局和手势 | `PlayerControls.kt`、`PlayerScreen.kt`、`PlayerActivity.kt` | 横竖屏、锁屏操作、进度条及两个预览入口、画中画 |
 
-源码检查时可从 `LibraryWindowRestoreTest`、`HomePillIntegrationTest`、`LibraryToolbarSortTest`、`SettingsHeaderLayoutTest`、`SettingsGlassGeometryTest`、`OneUiPageScrollbarComposeTest`、`PillMenuMorphGeometryTest` 和 `PlaybackStartupSessionTest` 找对应的回归用例。以上是定位索引，当前手册根据 0.214 源码整理，界面实机观感需按当前版本确认。
+源码检查时可从 `LibraryWindowRestoreTest`、`HomePillIntegrationTest`、`LibraryToolbarSortTest`、`SettingsHeaderLayoutTest`、`SettingsGlassGeometryTest`、`OneUiPageScrollbarComposeTest`、`PillMenuMorphGeometryTest` 和 `PlaybackStartupSessionTest` 找对应的回归用例。以上是定位索引，当前手册根据 0.217 源码整理，界面实机观感需按当前版本确认。

@@ -111,8 +111,10 @@ class BatchDestinationTest {
             uri: Uri, projection: Array<out String>?, selection: String?,
             selectionArgs: Array<out String>?, sortOrder: String?,
         ): Cursor? {
-            val cursor = MatrixCursor(requireNotNull(projection))
             val id = uri.lastPathSegment?.toLongOrNull()
+            // 模拟目录不可访问时直接返回，不创建调用方无法关闭的游标。
+            if (id == null && noDirectory) return null
+            val cursor = MatrixCursor(requireNotNull(projection))
             if (id != null) {
                 val item = sources[id] ?: return cursor
                 cursor.addRow(projection.map { column ->
@@ -126,7 +128,6 @@ class BatchDestinationTest {
                 return cursor
             }
 
-            if (noDirectory) return null
             val args = requireNotNull(selectionArgs)
             val path = args.single { it.endsWith('/') }
             val names = files(path)

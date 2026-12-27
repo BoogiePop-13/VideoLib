@@ -7,7 +7,8 @@ data class ManagedFolder(val id: Long, val volumeName: String, val relativePath:
 object MediaPaths {
     fun folderName(input: String): String {
         val name = input.trim()
-        require(name.isNotEmpty() && !name.startsWith('.') && name.length <= 100 &&
+        require(name.length <= 100) { "完整名称不能超过 100 个字符" }
+        require(name.isNotEmpty() && !name.startsWith('.') &&
             name.none { it == '/' || it == '\\' || it.code < 32 || it in ":*?\"<>|" }) {
             "名称不能为空、以点开头或包含路径及特殊字符"
         }
@@ -15,12 +16,13 @@ object MediaPaths {
     }
 
     fun videoName(input: String, original: String): String {
-        val name = folderName(input)
+        val name = folderName(input).trimEnd('.')
         val extension = original.substringAfterLast('.', "")
         if (extension.isEmpty()) return name
         val supplied = name.substringAfterLast('.', "")
         require(supplied.isEmpty() || supplied.equals(extension, true)) { "请保留原视频扩展名 .$extension" }
-        return if (supplied.isEmpty()) "$name.$extension" else name
+        // 表单和实际写入共用校验，补全扩展名后也必须满足长度限制。
+        return if (supplied.isEmpty()) folderName("$name.$extension") else name
     }
 
     fun path(input: String): String {

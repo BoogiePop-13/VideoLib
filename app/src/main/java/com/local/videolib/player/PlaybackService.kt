@@ -33,6 +33,7 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.local.videolib.data.LIBRARY_URI_PREFIX
 import com.local.videolib.data.PrefsStore
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CoroutineScope
@@ -389,6 +390,12 @@ class PlaybackService : MediaSessionService() {
             .build()
         if (!videoVisible && !PlaybackPolicy.mayContinueHidden(prefs.backgroundPlaybackOptions, hiddenReason, audioOnly)) {
             player.pause()
+            // 返回列表时释放旧解码器，保留媒体项与位置。重开由 resumeVideo 重新准备，播完仍从头播放。
+            if (hiddenReason == PlaybackExitReason.RETURN &&
+                player.currentMediaItem?.mediaId?.startsWith(LIBRARY_URI_PREFIX) == true &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
+                player.stop()
+            }
         }
         persistPosition()
     }

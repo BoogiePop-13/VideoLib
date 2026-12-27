@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 三星主题服务通过清单中的字符串名称查找配置，资源压缩器无法识别该引用。 -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@xml/videolib_oneui_theme" />

@@ -17,6 +17,25 @@ class MediaPathsTest {
         assertTrue(runCatching { MediaPaths.videoName("旅行.txt", "old.mp4") }.isFailure)
     }
 
+    @Test fun renameValidatesTheFinalNameBeforeRequestingWriteAccess() {
+        val stem = "a".repeat(96)
+        val valid = MediaPaths.videoName(stem, "原名.mp4")
+        assertEquals("$stem.mp4", valid)
+        assertEquals(valid, MediaPaths.videoName(valid, "原名.mp4"))
+        assertThrows(IllegalArgumentException::class.java) {
+            MediaPaths.videoName("a".repeat(97), "原名.mp4")
+        }
+    }
+
+    @Test fun renameAppendsOnlyOneExtensionSeparator() {
+        assertEquals("旅行.mp4", MediaPaths.videoName("旅行.", "原名.mp4"))
+        assertEquals("旅行.mp4", MediaPaths.videoName("旅行.mp4.", "原名.mp4"))
+        assertThrows(IllegalArgumentException::class.java) {
+            MediaPaths.videoName("旅行.txt.", "原名.mp4")
+        }
+        assertEquals("旅行.第二天.MP4", MediaPaths.videoName("旅行.第二天.MP4", "原名.mp4"))
+    }
+
     @Test fun `folder destination stays under supported public media roots`() {
         assertEquals("Movies/旅行/", MediaPaths.child("Movies/", "旅行"))
         listOf("../", "/Movies/", "Android/data/", "Movies/../", "Movies/.secret/").forEach {

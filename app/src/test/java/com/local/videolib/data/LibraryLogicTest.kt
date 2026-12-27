@@ -27,6 +27,29 @@ class LibraryLogicTest {
         dateModified = date,
     )
 
+    @Test
+    fun managedFoldersPreserveVisibilityCountsAndCoverWhenMerged() {
+        val managed = listOf(
+            ManagedFolder(-1, "external_primary", "Movies/旅行/"),
+            ManagedFolder(-2, "external_primary", "Movies/空目录/"),
+            ManagedFolder(-3, "external_primary", "Movies/隐藏空目录/"),
+        )
+        val videos = listOf(
+            video(1, "一.mp4", -1, "旅行", date = 100),
+            video(2, "二.mp4", -1, "旅行", date = 200),
+            video(3, "三.mp4", hiddenBucket, "隐藏目录"),
+        )
+        val hidden = setOf(-3L, hiddenBucket)
+        val visible = LibraryLogic.folders(videos, false, hidden, managed)
+        assertEquals(listOf(-1L, -2L), visible.map { it.id })
+        assertEquals(2, visible.first().count)
+        assertEquals(2L, visible.first().cover?.id)
+        assertEquals(0, visible.last().count)
+        assertEquals("Movies/空目录/", visible.last().relativePath)
+        assertEquals(4, LibraryLogic.folders(videos, true, hidden, managed).size)
+        assertTrue(LibraryLogic.folders(videos, false, hidden + -1L, managed).none { it.id == -1L })
+    }
+
     private val sample = listOf(
         video(1, "b.mp4", size = 300, duration = 30, date = 100),
         video(2, "A.mp4", size = 100, duration = 10, date = 300),
